@@ -1,292 +1,286 @@
-# Arch Linux Update-Skript
+# Manjaro Update-Skript
 
-## Übersicht
+Ein Update-Skript für Manjaro Linux, das auch Nutzern mit wenig Linux-Erfahrung ein sicheres Gefühl gibt: Es aktualisiert das System, behebt häufige Probleme selbst, bleibt bei Fehlern offen und liefert einen fertigen Fehlerbericht, den man einfach in einen KI-Chat kopieren kann.
 
-Dieses Skript automatisiert die Aktualisierung aller Paketmanager unter Arch Linux/Manjaro und bietet zusätzliche Funktionen zur GitHub-Integration und flexiblen Update-Steuerung. Es ist darauf ausgelegt, mit nur einer Passwort-Eingabe den gesamten Aktualisierungsprozess zu vereinfachen.
+Das Skript aktualisiert sich selbst von diesem Repository. Neue Versionen werden nur installiert, wenn sie vom Herausgeber digital signiert sind.
 
-## Ablaufdiagramm
+---
+
+## Inhalt
+
+- [Was macht das Skript?](#was-macht-das-skript)
+- [Installation A: selbst am eigenen Rechner](#installation-a-selbst-am-eigenen-rechner)
+- [Installation B: für Admins per SSH](#installation-b-für-admins-per-ssh)
+- [Benutzung](#benutzung)
+- [Das Ergebnis verstehen](#das-ergebnis-verstehen)
+- [Wenn ein Fehler auftritt](#wenn-ein-fehler-auftritt)
+- [Automatische Aktualisierung und Sicherheit](#automatische-aktualisierung-und-sicherheit)
+- [Datenschutz](#datenschutz)
+- [Deinstallieren](#deinstallieren)
+- [Für den Herausgeber: neue Version veröffentlichen](#für-den-herausgeber-neue-version-veröffentlichen)
+- [Lizenz](#lizenz)
+
+---
+
+## Was macht das Skript?
+
+Es aktualisiert nacheinander:
+
+1. die System-Pakete (`pacman`)
+2. die AUR-Pakete (nur wenn `yay` installiert ist)
+3. die Flatpak-Programme (nur wenn `flatpak` installiert ist)
+
+Schlägt das AUR fehl, sind die System-Updates trotzdem schon installiert.
+
+**Häufige Probleme, die das Skript selbst behebt:**
+
+- gesperrte Paketdatenbank (z.B. nach einem Absturz)
+- veraltete Signatur-Schlüssel (Keyrings)
+- langsame oder veraltete Spiegelserver (Mirrors)
+- beschädigte Paketdatenbanken
+- zu wenig Speicherplatz durch alten Paket-Cache
+- fehlende PGP-Schlüssel und kaputte Build-Ordner bei AUR-Paketen
+- beschädigte Flatpak-Installation
+
+**Wenn Manjaro hinterherhinkt:** Manjaro übernimmt Pakete etwas später als Arch Linux. Das AUR richtet sich nach Arch. Braucht ein AUR-Paket eine neuere Version, als Manjaro gerade anbietet (z.B. neueres Rust, Go, CMake, Meson, Python, Node.js, GCC oder eine andere Abhängigkeit), wird es übersprungen. Alle anderen Pakete werden trotzdem aktualisiert. Wird dasselbe Paket an **4 Tagen in Folge** übersprungen, meldet das Skript einen Fehler. Pro Tag zählt nur der letzte Lauf, Tage ohne Lauf werden nicht mitgezählt.
+
+**Sicherheitswarnungen:** Bekommen Flatpak-Laufzeitumgebungen keine Sicherheitsupdates mehr (end-of-life), erscheint ein Hinweis in der Zusammenfassung.
+
+---
+
+## Installation A: selbst am eigenen Rechner
+
+Nur einmal nötig. Jeden Befehl einzeln in das Terminal einfügen (Strg+Umschalt+V) und Enter drücken.
+
+**Schritt 1:** Ein Terminal öffnen (Startmenü → nach „Terminal“ suchen).
+
+**Schritt 2:** Einen festen Ordner für das Skript anlegen. Es entsteht der Ordner `Backup_Update` in `Dokumente` (auf englischen Systemen in `Documents`).
 
 ```
-                             +------------------------+
-                             |  Start Update-Skript   |
-                             +------------------------+
-                                        |
-                                        v
-                            +-------------------------+
-                            | GitHub Repository       |
-                            | konfigurieren?          |
-                            +-------------------------+
-                                 /             \
-                                /               \
-                               v                 v
-            +------------------+                 +------------------+
-            | Neues Repository |                 | Vorhandene       |
-            | konfigurieren    |                 | Konfiguration    |
-            +------------------+                 +------------------+
-                      |                                   |
-                      v                                   v
-                      +----------------------------------+
-                      |      Repository aktualisieren    |
-                      +----------------------------------+
-                                     |
-                                     v
-                            +-------------------------+
-                            | Update-Modus auswählen? |
-                            +-------------------------+
-                                 /             \
-                                /               \
-                               v                 v
-            +------------------+                 +------------------+
-            | Schnellupdate    |                 | Vollständiges    |
-            | ausgewählt       |                 | Update ausgewählt|
-            +------------------+                 +------------------+
-                      |                                   |
-                      v                                   v
-            +-------------------+            +------------------------+
-            | Paketaktualisierung|           | 1. Systemvorbereitung  |
-            | - pacman           |           |    - Schlüssel         |
-            | - yay              |           |    - Mirrors           |
-            | - flatpak          |           | 2. Paketaktualisierung |
-            | - snap             |           | 3. Systembereinigung   |
-            +-------------------+            +------------------------+
-                      |                                   |
-                      v                                   v
-                      +----------------------------------+
-                      |    Zusammenfassung und           |
-                      |    Fehlerprotokollierung         |
-                      +----------------------------------+
-                                     |
-                                     v
-                            +------------------+
-                            |       Ende       |
-                            +------------------+
+mkdir -p "$(xdg-user-dir DOCUMENTS)/Backup_Update"
 ```
 
-## Funktionen
+**Schritt 3:** Das Skript von GitHub in diesen Ordner herunterladen. Dort bleibt es als Sicherung liegen.
 
-- **Automatische Updates** für alle gängigen Paketmanager:
-  - pacman (System-Pakete)
-  - yay (AUR-Pakete)
-  - flatpak (Container-Apps)
-  - snap (Snap-Pakete, falls installiert)
-
-- **Zwei Update-Modi**:
-  - **Schnellupdate**: Nur Paketaktualisierungen (schneller, weniger gründlich)
-  - **Vollständiges Update**: Inklusive Schlüssel, Mirrors und Systembereinigung
-
-- **GitHub-Integration**:
-  - Automatisches Update des Skripts aus einem konfigurierbaren GitHub-Repository
-  - Interaktive Konfiguration neuer GitHub-Repositories
-  - Speicherung der Repository-Konfiguration
-
-- **Intelligente Paketprüfung**:
-  - Automatische Installation fehlender Paketmanager (yay, flatpak, snap)
-  - Fehlerbehandlung bei Installationsfehlern
-
-- **Komfortfunktionen**:
-  - Klare, farbige Statusmeldungen für bessere Übersichtlichkeit
-  - Umfangreiche Protokollierung mit Zeitstempeln
-  - Automatisches Entfernen überflüssiger Abhängigkeiten
-  - Optimierung der Paket-Mirrors
-
-- **Robuste Fehlerbehandlung**:
-  - Ausführliche Fehlerprotokolle
-  - Zusammenfassung aller aufgetretenen Fehler am Ende
-
-## Installation
-
-Das Skript kann auf verschiedene Weisen installiert werden:
-
-### Methode 1: Ein-Klick Installation (empfohlen)
-
-```bash
-# Installation als Root (systemweit)
-sudo mkdir -p /usr/local/bin && sudo cp /home/jinx/Dokumente/GitHub/arch_update_script/update.sh /usr/local/bin/update && sudo chmod +x /usr/local/bin/update && echo "Das Skript wurde als /usr/local/bin/update installiert und ist nun ausführbar!"
+```
+curl -fsSL https://raw.githubusercontent.com/jinxblackzoo/manjaro_update_script/main/manjaro-update.sh -o "$(xdg-user-dir DOCUMENTS)/Backup_Update/manjaro-update.sh"
 ```
 
-### Methode 2: Direkte Installation aus dem Internet (empfohlen)
+**Schritt 4:** Das Skript installieren. Danach wird das eigene Passwort abgefragt. Beim Tippen ist es unsichtbar, das ist normal.
 
-```bash
-# Systemweite Installation (erfordert Root-Rechte)
-# Verfügbar für alle Benutzer des Systems - empfohlen für Computer mit mehreren Benutzern
-curl -sSL https://raw.githubusercontent.com/jinxblackzoo/arch_update_script/main/update.sh | sudo tee /usr/local/bin/update > /dev/null && sudo chmod +x /usr/local/bin/update && echo "Das Update-Skript wurde installiert und ist bereit zur Verwendung!"
-
-# ODER: Installation im Home-Verzeichnis (ohne Root-Rechte)
-# Nur für den installierenden Benutzer verfügbar - empfohlen für persönliche Computer
-mkdir -p ~/.local/bin && curl -sSL https://raw.githubusercontent.com/jinxblackzoo/arch_update_script/main/update.sh | tee ~/.local/bin/update > /dev/null && chmod +x ~/.local/bin/update && echo "Das Update-Skript wurde in ~/.local/bin/update installiert!"
+```
+sudo install -m 755 "$(xdg-user-dir DOCUMENTS)/Backup_Update/manjaro-update.sh" /usr/local/bin/manjaro-update
 ```
 
-### Methode 3: Manuelle Installation
+**Schritt 5 (optional):** Eintrag „System-Update“ im Startmenü anlegen. Den kompletten Block kopieren und einfügen.
 
-```bash
-# Verzeichnis erstellen
-mkdir -p ~/.local/bin
-
-# Skript in die Datei ~/.local/bin/update kopieren
-# Dann ausführbar machen:
-chmod +x ~/.local/bin/update
-
-# Zur PATH-Variable hinzufügen (je nach Shell)
-echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc  # oder ~/.bashrc
-source ~/.zshrc  # oder ~/.bashrc
+```
+mkdir -p ~/.local/share/applications
+cat > ~/.local/share/applications/manjaro-update.desktop <<'EOF'
+[Desktop Entry]
+Type=Application
+Name=System-Update
+Comment=Manjaro, AUR und Flatpak aktualisieren
+Exec=manjaro-update
+Icon=system-software-update
+Terminal=true
+Categories=System;
+EOF
 ```
 
-## Verwendung
+---
 
-Nach der Installation kannst du das Update-Skript einfach durch Eingabe des folgenden Befehls starten:
+## Installation B: für Admins per SSH
 
-```bash
-update
+Der Admin richtet das Skript von seinem eigenen Rechner aus auf dem Rechner eines Nutzers ein. Der Nutzer findet danach im Startmenü den Eintrag „System-Update“ und muss selbst nichts installieren.
+
+**Voraussetzungen auf dem Rechner des Nutzers (Zielrechner):**
+
+- Der SSH-Dienst läuft. Falls nicht, einmalig direkt am Zielrechner ausführen:
+  ```
+  sudo systemctl enable --now sshd
+  ```
+- Der Admin hat dort ein Konto mit sudo-Rechten.
+- Jeder Nutzer, der das Skript starten soll, braucht ebenfalls sudo-Rechte (Gruppe `wheel`), siehe Schritt B4.
+
+**Schritt B1:** Am Rechner des Admins ein Terminal öffnen.
+
+**Schritt B2:** Den Zielrechner festlegen. `admin` durch den Admin-Kontonamen auf dem Zielrechner und `rechnername` durch dessen Namen oder IP-Adresse ersetzen. Die Angabe gilt, solange dieses Terminal offen ist.
+
+```
+ZIEL=admin@rechnername
 ```
 
-### Update-Modi
+**Schritt B3:** Dieser Befehl erledigt auf dem Zielrechner alles auf einmal: Er lädt das Skript von GitHub in den Home-Ordner des Admin-Kontos (nicht nach `/tmp`, damit es dort niemand austauschen kann), installiert es für alle Nutzer, löscht die Kopie wieder und legt den Startmenü-Eintrag für alle Nutzer an.
 
-Das Skript bietet zwei verschiedene Update-Modi:
-
-| Funktion                              | Schnellupdate | Vollständiges Update |
-|---------------------------------------|:-------------:|:--------------------:|
-| Paket-Updates (pacman, yay)           |       ✓       |          ✓           |
-| Flatpak-Updates                       |       ✓       |          ✓           |
-| Snap-Updates                          |       ✓       |          ✓           |
-| Schlüssel-Aktualisierung              |       ✗       |          ✓           |
-| Mirror-Aktualisierung                 |       ✗       |          ✓           |
-| Paket-Cache-Bereinigung               |       ✗       |          ✓           |
-| Entfernung ungenutzter Abhängigkeiten |       ✗       |          ✓           |
-
-### GitHub-Repository-Konfiguration
-
-Das Skript kann aus einem GitHub-Repository aktualisiert werden:
-
-1. Bei der ersten Ausführung oder auf Wunsch kannst du ein neues Repository hinzufügen
-2. Gib den Repository-Namen im Format `Benutzername/Repository` ein
-3. Wähle den gewünschten Branch (Standard: main)
-4. Gib den Namen des Update-Skripts im Repository an (Standard: update.sh)
-
-Alle Einstellungen werden in `~/.local/share/update_script/config.json` gespeichert.
-
-### Manuelle Aktualisierung des Skripts
-
-Um das Update-Skript manuell auf die neueste Version zu aktualisieren, kannst du einen der folgenden Befehle verwenden:
-
-#### Für systemweite Installation:
-```bash
-# Neueste Version herunterladen und installieren
-sudo curl -sSL https://raw.githubusercontent.com/jinxblackzoo/arch_update_script/main/update.sh -o /usr/local/bin/update && sudo chmod +x /usr/local/bin/update
-
-# Alternativ: Wenn du das Repository bereits geklont hast
-cd /pfad/zum/lokalen/repository && git pull && sudo cp update.sh /usr/local/bin/update
+```
+ssh -t "$ZIEL" "curl -fsSL https://raw.githubusercontent.com/jinxblackzoo/manjaro_update_script/main/manjaro-update.sh -o manjaro-update.sh && sudo install -m 755 manjaro-update.sh /usr/local/bin/manjaro-update && rm -f manjaro-update.sh && printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=System-Update' 'Comment=Manjaro, AUR und Flatpak aktualisieren' 'Exec=manjaro-update' 'Icon=system-software-update' 'Terminal=true' 'Categories=System;' | sudo tee /usr/share/applications/manjaro-update.desktop >/dev/null && echo 'Installation erfolgreich.'"
 ```
 
-#### Für Installation im Home-Verzeichnis:
-```bash
-# Neueste Version herunterladen und installieren
-curl -sSL https://raw.githubusercontent.com/jinxblackzoo/arch_update_script/main/update.sh -o ~/.local/bin/update && chmod +x ~/.local/bin/update
+**Schritt B4:** Prüfen, welche Nutzer sudo-Rechte haben. Angezeigt wird eine Zeile wie `wheel:x:998:anna,peter`. Alle Namen hinter dem letzten Doppelpunkt können das Skript nutzen.
 
-# Alternativ: Wenn du das Repository bereits geklont hast
-cd /pfad/zum/lokalen/repository && git pull && cp update.sh ~/.local/bin/update
+```
+ssh "$ZIEL" "getent group wheel"
 ```
 
-## Konfigurationsdatei
+Fehlt ein Nutzer, kann er hinzugefügt werden. `benutzername` durch den Kontonamen ersetzen. Der Nutzer muss sich danach einmal ab- und wieder anmelden.
 
-Die Konfigurationsdatei wird automatisch an folgendem Ort erstellt:
-```
-~/.local/share/update_script/config.json
-```
+> **Achtung:** Die Gruppe `wheel` gibt dem Nutzer **volle Administrator-Rechte** auf dem Rechner.
 
-Beispiel-Inhalt:
-```json
-{
-  "github_repo_url": "https://github.com/benutzername/repository.git",
-  "github_repo_branch": "main",
-  "local_repo_path": "/home/benutzer/.local/share/update_script/benutzername_repository",
-  "script_name": "update.sh"
-}
+```
+NUTZER=benutzername
+ssh -t "$ZIEL" "sudo gpasswd -a $NUTZER wheel"
 ```
 
-## Logdateien und Fehlerprotokolle
+**Empfehlung zur SSH-Sicherheit:** Anmeldung per SSH-Schlüssel statt Passwort verwenden und den SSH-Dienst nur im eigenen Netz oder per VPN erreichbar machen.
 
-Das Skript erstellt zwei Logdateien, die für Debugging und Nachverfolgung verwendet werden können:
+---
 
-### Update-Log
-- **Pfad:** `~/update_log.txt`
-- **Inhalt:** Protokolliert alle erfolgreichen Update-Vorgänge mit Zeitstempeln
-- **Format:** `YYYY-MM-DD HH:MM:SS - Aktion - Erfolgreich`
+## Benutzung
 
-### Fehlerprotokoll
-- **Pfad:** `~/update_error_log.txt`
-- **Inhalt:** Erfasst aufgetretene Fehler mit detaillierten Zeitstempeln
-- **Format:** `YYYY-MM-DD HH:MM:SS - Aktion - Fehler`
+Im Startmenü auf **System-Update** klicken oder im Terminal eingeben:
 
-Bei jedem Lauf des Skripts wird eine Zusammenfassung aller aufgetretenen Fehler am Ende angezeigt. Detailliertere Informationen findest du in den oben genannten Logdateien.
-
-## Anforderungen
-
-- Arch Linux oder Arch-basierte Distribution (z.B. Manjaro)
-- Bash-Shell
-- Optional: `git` für GitHub-Integration (wird automatisch installiert, falls nicht vorhanden)
-- Optional: `jq` für bessere JSON-Verarbeitung (Fallback-Mechanismus vorhanden)
-
-## Deinstallation
-
-Wenn du das Skript entfernen möchtest, führe die folgenden Befehle aus:
-
-```bash
-# Skript entfernen
-rm ~/.local/bin/update
-
-# Konfigurationsdateien und heruntergeladene Repositories entfernen
-rm -rf ~/.local/share/update_script
-
-# Optional: Logdateien entfernen
-rm ~/update_log.txt
-rm ~/update_error_log.txt
+```
+manjaro-update
 ```
 
-Entferne außerdem die entsprechende `export PATH`-Zeile aus deiner `.zshrc` oder `.bashrc` Datei, wenn du diese nur für dieses Skript hinzugefügt hast.
+Passwort (oder Fingerabdruck) eingeben und warten. Am Ende erscheint eine Zusammenfassung. Mit Enter schließt sich das Fenster.
 
-## Fehlerbehebung
+Die Ausgaben der Paketprogramme erscheinen absichtlich auf Englisch, damit das Skript Fehlermeldungen zuverlässig erkennen kann.
 
-Sollten Probleme auftreten, prüfe folgende häufige Ursachen:
+---
 
-1. **Skript ist nicht ausführbar**: 
-   ```bash
-   chmod +x ~/.local/bin/update
-   ```
+## Das Ergebnis verstehen
 
-2. **Skript ist nicht im PATH**:
-   Stelle sicher, dass `~/.local/bin` in deiner PATH-Variable enthalten ist:
-   ```bash
-   echo $PATH
-   ```
-   Falls nicht, füge die entsprechende Zeile zu deiner Shell-Konfigurationsdatei hinzu.
+Am Ende steht ein farbiger Balken:
 
-3. **Fehler beim GitHub-Update**:
-   Prüfe, ob git installiert ist:
-   ```bash
-   pacman -Q git
-   ```
-   Falls nicht, installiere es:
-   ```bash
-   sudo pacman -S git
-   ```
+| Balken | Bedeutung |
+|---|---|
+| **pink**: `UPDATE ERFOLGREICH ABGESCHLOSSEN` | Alles in Ordnung. Steht darunter ein gelber Hinweis, bitte die `[!]`-Zeilen lesen. |
+| **rot**: `UPDATE MIT FEHLERN BEENDET` | Etwas konnte nicht automatisch behoben werden. Darüber steht der Fehlerbericht. |
 
-4. **Fehler in den Logdateien überprüfen**:
-   ```bash
-   cat ~/update_error_log.txt
-   ```
+Die Zeilen der Zusammenfassung:
 
-## Mitwirken
+| Zeichen | Bedeutung |
+|---|---|
+| `[OK]` (grün) | Schritt erfolgreich |
+| `[!]` (gelb) | Hinweis, z.B. zurückgestelltes AUR-Paket oder Flatpak ohne Sicherheitsupdates |
+| `[FEHLER]` (rot) | Schritt fehlgeschlagen |
+| `[--]` (grau) | übersprungen oder nicht installiert |
 
-Verbesserungsvorschläge und Erweiterungen sind willkommen! Reiche einfach einen Pull Request ein oder eröffne ein Issue im GitHub-Repository.
+---
+
+## Wenn ein Fehler auftritt
+
+Der Fehlerbericht ist bereits als Frage an eine KI formuliert (z.B. ChatGPT, Claude, Le Chat). Man muss nichts dazu erklären:
+
+1. Den Text zwischen `FEHLERBERICHT ANFANG` und `FEHLERBERICHT ENDE` mit der Maus markieren.
+2. Mit Strg+Umschalt+C kopieren.
+3. Im KI-Chat mit Strg+V einfügen und abschicken.
+
+Die KI wird darin gebeten, die Ursache einfach zu erklären, zu sagen, ob man handeln muss oder abwarten kann, Befehle einzeln zum Kopieren zu liefern und vor riskanten Schritten zu warnen.
+
+Die vollständigen Protokolle liegen in `~/.cache/manjaro-update/`. Aufbewahrt werden die letzten 10 Läufe und zusätzlich der letzte Lauf jedes der letzten 10 Tage.
+
+---
+
+## Automatische Aktualisierung und Sicherheit
+
+Bei jedem Start prüft das Skript, ob in diesem Repository eine neuere Version liegt:
+
+1. Es fragt bei GitHub den neuesten Stand (Commit) ab und lädt `manjaro-update.sh` genau aus diesem Stand. Es vergleicht dann die Versionsnummer.
+2. Ist die Version neuer, lädt es die Signatur `manjaro-update.sh.sig` aus demselben Stand und prüft sie mit dem im Skript hinterlegten öffentlichen Schlüssel des Herausgebers. Weil beide Dateien aus demselben Commit kommen, passen Skript und Signatur immer zusammen.
+3. Nur bei gültiger Signatur wird die neue Version installiert und das Skript startet sich damit neu. In der Zusammenfassung steht dann z.B. `Update-Skript aktualisiert: 1.0.0 -> 1.1.0`.
+
+Was passiert, wenn …
+
+| Situation | Verhalten |
+|---|---|
+| GitHub nicht erreichbar | Das Update läuft mit der installierten Version, gelber Hinweis. |
+| Signatur fehlt oder ist ungültig | Die neue Version wird **nicht** installiert, das Update läuft mit der bisherigen Version, roter Fehler mit Hinweis. |
+| Version auf GitHub ist älter oder gleich | Nichts passiert, ältere Versionen werden nie installiert. |
+| Skript läuft nicht aus `/usr/local/bin/manjaro-update` | Keine Selbstaktualisierung, z.B. beim Testen einer Kopie. |
+
+**Warum die Signatur wichtig ist:** Das Skript läuft mit Administrator-Rechten. Ohne Signatur könnte jeder, der dieses Repository verändern kann (z.B. nach einer Übernahme des GitHub-Kontos), Schadcode auf alle Nutzer-Rechner verteilen. Mit Signatur braucht ein Angreifer zusätzlich den privaten Schlüssel des Herausgebers, der nicht bei GitHub liegt.
+
+---
+
+## Datenschutz
+
+- Im Fehlerbericht werden der persönliche Ordnerpfad (`/home/name` → `~`) und der Rechnername automatisch ersetzt.
+- Der Bericht enthält weiterhin Systemdaten (Manjaro-Version, Kernel, Desktop, Programmversionen) und Paketnamen. Diese werden an den KI-Anbieter gesendet. Bitte vor dem Absenden kurz durchlesen.
+- Die Protokolle in `~/.cache/manjaro-update/` sind **nicht** anonymisiert.
+- Das Skript selbst sendet keine Daten. Es ruft nur die Paketquellen, das AUR, Flathub, GitHub (api.github.com und raw.githubusercontent.com für die Selbstaktualisierung) sowie zur Internetprüfung manjaro.org, archlinux.org und flathub.org auf. Diese Dienste sehen dabei, wie bei jedem Abruf, die IP-Adresse des Rechners.
+
+---
+
+## Deinstallieren
+
+**Installation A:**
+
+```
+sudo rm /usr/local/bin/manjaro-update
+rm -f ~/.local/share/applications/manjaro-update.desktop
+```
+
+**Installation B** (vorher Schritt B2 ausführen):
+
+```
+ssh -t "$ZIEL" "sudo rm -f /usr/local/bin/manjaro-update /usr/share/applications/manjaro-update.desktop"
+```
+
+---
+
+## Für den Herausgeber: neue Version veröffentlichen
+
+Dieser Abschnitt ist nur für den Herausgeber des Skripts gedacht. Signiert wird mit dem SSH-Schlüssel `~/.ssh/id_ed25519`, dessen öffentlicher Teil im Skript als `SIGNER_KEY` hinterlegt ist.
+
+**1. Änderungen machen** in `manjaro-update.sh` und die Versionsnummer erhöhen, z.B. von `1.0.0` auf `1.1.0`:
+
+```
+SCRIPT_VERSION="1.1.0"
+```
+
+Ohne höhere Versionsnummer aktualisiert sich kein Nutzer-Rechner.
+
+**2. In den Repository-Ordner wechseln und die Syntax prüfen:**
+
+```
+cd ~/Dokumente/GitHub/manjaro_update_script
+bash -n manjaro-update.sh && echo "Syntax OK"
+```
+
+**3. Signieren.** Die alte Signatur wird gelöscht, dann wird neu signiert. Hat der Schlüssel ein Passwort, wird es abgefragt. Nach dem Signieren darf `manjaro-update.sh` nicht mehr verändert werden, sonst ist die Signatur ungültig.
+
+```
+rm -f manjaro-update.sh.sig
+ssh-keygen -Y sign -f ~/.ssh/id_ed25519 -n manjaro-update manjaro-update.sh
+```
+
+**4. Signatur zur Kontrolle prüfen.** Es muss `Good "manjaro-update" signature` erscheinen.
+
+```
+ssh-keygen -Y verify -f <(printf 'manjaro-update namespaces="manjaro-update" %s\n' "$(cut -d' ' -f1,2 ~/.ssh/id_ed25519.pub)") -I manjaro-update -n manjaro-update -s manjaro-update.sh.sig < manjaro-update.sh
+```
+
+**5. Hochladen:**
+
+```
+git add manjaro-update.sh manjaro-update.sh.sig README.md
+git commit -m "Version 1.1.0"
+git push
+```
+
+Alle Nutzer-Rechner holen sich die neue Version beim nächsten Start automatisch. Nur der Download-Link für Neuinstallationen (Installation A/B) kann bis zu etwa 5 Minuten lang noch die vorherige Version liefern.
+
+**Wichtig:**
+
+- **Schlüssel sichern:** Geht der private Schlüssel `~/.ssh/id_ed25519` verloren, können keine neuen Versionen mehr veröffentlicht werden. Die Nutzer müssten das Skript dann einmal von Hand neu installieren. Ein sicheres Backup, z.B. verschlüsselt auf einem USB-Stick, ist dringend empfohlen.
+- **Schlüssel wechseln:** Eine Version veröffentlichen, die den neuen öffentlichen Schlüssel als `SIGNER_KEY` enthält, aber **noch mit dem alten Schlüssel** signiert ist. Erst die Versionen danach werden mit dem neuen Schlüssel signiert.
+- **Privaten Schlüssel nie hochladen.** In das Repository gehören nur `manjaro-update.sh`, `manjaro-update.sh.sig`, `README.md` und `LICENSE`.
+
+---
 
 ## Lizenz
 
-MIT Lizenz
-
-Copyright (c) 2025 jinxblackzoo
-
-Hiermit wird unentgeltlich jeder Person, die eine Kopie dieser Software und der zugehörigen Dokumentationen (die "Software") erhält, die Erlaubnis erteilt, sie uneingeschränkt zu nutzen, inklusive und ohne Ausnahme mit dem Recht, sie zu verwenden, zu kopieren, zu verändern, zusammenzuführen, zu veröffentlichen, zu verbreiten, unterzulizenzieren und/oder zu verkaufen, und Personen, denen diese Software überlassen wird, diese Rechte zu verschaffen, unter den folgenden Bedingungen:
-
-Der obige Urheberrechtsvermerk und dieser Erlaubnisvermerk sind in allen Kopien oder Teilkopien der Software beizulegen.
-
-DIE SOFTWARE WIRD OHNE JEDE AUSDRÜCKLICHE ODER IMPLIZIERTE GARANTIE BEREITGESTELLT, EINSCHLIESSLICH DER GARANTIE ZUR BENUTZUNG FÜR DEN VORGESEHENEN ODER EINEM BESTIMMTEN ZWECK SOWIE JEGLICHER RECHTSVERLETZUNG, JEDOCH NICHT DARAUF BESCHRÄNKT. IN KEINEM FALL SIND DIE AUTOREN ODER COPYRIGHTINHABER FÜR JEGLICHEN SCHADEN ODER SONSTIGE ANSPRÜCHE HAFTBAR ZU MACHEN, OB INFOLGE DER ERFÜLLUNG EINES VERTRAGES, EINES DELIKTES ODER ANDERS IM ZUSAMMENHANG MIT DER SOFTWARE ODER SONSTIGER VERWENDUNG DER SOFTWARE ENTSTANDEN.
+MIT-Lizenz, siehe [LICENSE](LICENSE).
