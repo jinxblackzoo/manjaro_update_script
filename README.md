@@ -144,7 +144,7 @@ Hier wird **nichts automatisch gelöscht**, außer beim Paket-Cache (7.8), bei a
 | **7.8** | Der Paket-Cache wächst unbegrenzt (oft mehrere GB) | Nur nach erfolgreichem System-Update aufräumen (siehe unten). Der frei gewordene Platz steht in der Zusammenfassung | automatisch | eingebaut |
 | **7.9** | Firmware-Updates (BIOS, SSD, Dock) über `fwupd` | Nur Hinweis, dass Updates verfügbar sind. Firmware automatisch einzuspielen ist zu riskant | Hinweis | geplant |
 | **7.10** | Nach einem Kernel-Wechsel (7.5) bleibt der alte Kernel ohne Sicherheitsupdates installiert. Er belegt Platz auf `/boot` und steht weiter im Startmenü | Automatisch mit `mhwd-kernel -r` entfernen (siehe unten) | automatisch | eingebaut |
-| **7.11** | Die Systempartition ist nach dem Update fast voll (über 90 %). Läuft sie voll, scheitern Updates und Programme | Hinweis mit freiem Platz und Tipps zum Aufräumen | Hinweis | geplant |
+| **7.11** | Der Speicherplatz auf der Systempartition wird knapp. Läuft sie voll, scheitern Updates und Programme | Weniger als 10 % und weniger als 20 GB frei: gelber Hinweis. Weniger als 5 % und weniger als 5 GB frei, oder unter 2 GB: Fehler (oranger Balken). Nur dann misst das Skript die üblichen Platzfresser (z.B. Papierkorb, Downloads, Flatpak) und nennt ihre Größe, nie Dateinamen. Es löscht nichts | Hinweis | eingebaut |
 | **7.12** | Ein Hintergrunddienst des Systems ist abgestürzt (`systemctl --failed`) | Hinweis mit Namen der Dienste. Details kommen in den Update-Bericht für die KI | Hinweis | geplant |
 | **7.13** | Die Systemprotokolle (Journal) belegen viel Platz | Protokolle, die älter als 4 Wochen sind, löschen. Vorher prüfen, ob Manjaro sie nicht schon selbst begrenzt | automatisch | geplant |
 | **7.14** | Die regelmäßige SSD-Pflege (TRIM, `fstrim.timer`) ist ausgeschaltet. Die SSD wird mit der Zeit langsamer | Einschalten | automatisch | geplant |
@@ -311,7 +311,7 @@ Am Ende steht ein farbiger Balken:
 | **orange**: `UPDATE MIT FEHLERN` | Das System ist aktuell, aber etwas anderes hat nicht geklappt, z.B. ein AUR-Paket oder Flatpak. Auch eine Festplatte mit drohendem Defekt zählt dazu. Darüber steht der Update-Bericht. |
 | **rot**: `UPDATE FEHLGESCHLAGEN` | Das System-Update ist gescheitert, wurde abgebrochen, oder ein Neustart wäre gefährlich. Darüber steht der Update-Bericht. Ist die Ursache klar (z.B. kein Internet, falsches Passwort, leerer Akku), steht dort nur die Lösung. |
 
-**Update-Bericht ohne Fehler:** Er erscheint bei einem erfolgreichen Update nur, wenn etwas Neues zu erledigen ist: eine neue `.pacnew`- oder `.pacsave`-Datei, ein vergessener geschützter Flatpak-Baustein (6.3), oder nicht mehr gebrauchte Pakete belegen erstmals mehr als 2 GB. Danach steht nur noch „schon gemeldet“ in der Zusammenfassung. Das Skript merkt sich das in `~/.cache/manjaro-update/gemeldet`. Um den Bericht noch einmal zu sehen, diese Merkliste löschen und das Skript erneut starten:
+**Update-Bericht ohne Fehler:** Er erscheint bei einem erfolgreichen Update nur, wenn etwas Neues zu erledigen ist: eine neue `.pacnew`- oder `.pacsave`-Datei, ein vergessener geschützter Flatpak-Baustein (6.3), nicht mehr gebrauchte Pakete belegen erstmals mehr als 2 GB, oder der Speicherplatz wird knapp (7.11). Danach steht nur noch „schon gemeldet“ in der Zusammenfassung. Das Skript merkt sich das in `~/.cache/manjaro-update/gemeldet`. Um den Bericht noch einmal zu sehen, diese Merkliste löschen und das Skript erneut starten:
 
 ```
 rm ~/.cache/manjaro-update/gemeldet

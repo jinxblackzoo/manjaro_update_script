@@ -218,6 +218,10 @@ KEEP_LOGS=10
 DEFER_LIMIT=4
 STALE_DAYS=90
 MIN_FREE_KB=$((2 * 1024 * 1024))
+DISK_HINT_PCT=10
+DISK_HINT_KB=$((20 * 1024 * 1024))
+DISK_URGENT_PCT=5
+DISK_URGENT_KB=$((5 * 1024 * 1024))
 MIN_BATTERY=30
 BATTERY_WAIT=300
 POWER_SUPPLY_DIR=${POWER_SUPPLY_DIR:-/sys/class/power_supply}
@@ -352,6 +356,8 @@ run_step() {
     } >>"$ERR_REPORT"
     return 1
 }
+
+plural() { if (($1 == 1)); then echo "$2"; else echo "$3"; fi; }
 
 fact() {
     FACTS+=("- Thema: $1"$'\n'"  Bedeutung: $2"$'\n'"  Was tun: $3")
@@ -1313,14 +1319,14 @@ check_pinned() {
     for ref in "${pinned[@]}"; do
         is_new "flatpak-pin $ref" && new=1
     done
-    fact "${#pinned[@]} geschützte Flatpak-Bausteine, die kein Programm mehr nutzt: ${pinned[*]}" \
-        "Sie wurden vermutlich einmal von Hand installiert, z.B. zum Testen, und dann vergessen. Sie belegen nur etwas Platz." \
-        "Nichts. Das Skript entfernt sie nie selbst. Auf Nachfrage kann man klären, ob sie weg können. Befehl dazu: flatpak uninstall ${pinned[*]}"
+    fact "$(plural ${#pinned[@]} "Ein geschützter Flatpak-Baustein, den" "${#pinned[@]} geschützte Flatpak-Bausteine, die") kein Programm mehr nutzt: ${pinned[*]}" \
+        "Vermutlich einmal von Hand installiert, z.B. zum Testen, und dann vergessen. Das belegt nur etwas Platz." \
+        "Nichts. Das Skript entfernt so etwas nie selbst. Auf Nachfrage kann man klären, ob es weg kann. Befehl dazu: flatpak uninstall ${pinned[*]}"
     if ((new)); then
         SUMMARY+=("[!]       Geschützte Flatpak-Bausteine, die kein Programm mehr nutzt: ${pinned[*]}")
         SUMMARY+=("          Handlungsempfehlung: Vielleicht zum Testen installiert und vergessen. Entfernen, falls nicht mehr gebraucht: flatpak uninstall ${pinned[*]}")
     else
-        SUMMARY+=("[!]       ${#pinned[@]} geschützte Flatpak-Bausteine nutzt kein Programm mehr (schon gemeldet)")
+        SUMMARY+=("[!]       $(plural ${#pinned[@]} "Einen geschützten Flatpak-Baustein" "${#pinned[@]} geschützte Flatpak-Bausteine") nutzt kein Programm mehr (schon gemeldet)")
     fi
 }
 
@@ -1423,8 +1429,8 @@ check_packages() {
         if ((total >= ORPHAN_MIN_BYTES)); then
             orphan_report "$total" <<<"$info"
         fi
-        fact "${#orphans[@]} alte Hilfspakete belegen zusammen $(human_size "$total")" \
-            "Kein installiertes Paket braucht sie noch. Sie stören nicht und machen den Rechner nicht langsamer." \
+        fact "$(plural ${#orphans[@]} "Ein altes Hilfspaket belegt" "${#orphans[@]} alte Hilfspakete belegen zusammen") $(human_size "$total")" \
+            "Kein installiertes Paket braucht das noch. Es stört nicht und macht den Rechner nicht langsamer." \
             "Nichts. Aufräumen ist freiwillig und bringt nur etwas Speicherplatz."
         if ((total >= ORPHAN_MIN_BYTES)) && ! is_new "orphans"; then
             SUMMARY+=("[!]       ${#orphans[@]} Pakete werden von keinem Programm mehr gebraucht (zusammen $(human_size "$total"), schon gemeldet)")
@@ -1551,7 +1557,7 @@ audit_packages() {
     todo="Nichts. Weiter regelmäßig aktualisieren, dann kommt die Korrektur automatisch."
     ((repo_ok)) || todo="Zuerst das gescheiterte System-Update beheben. Danach kommen verfügbare Korrekturen automatisch."
     [[ -n $unused ]] && todo+=" Davon braucht kein installiertes Paket mehr: $unused. Auf Nachfrage kann man klären, ob es weg kann."
-    fact "Bekannte Sicherheitslücken in ${#findings[@]} installierten Paketen: $(printf '%s; ' "${details[@]}")" \
+    fact "Bekannte Sicherheitslücken in $(plural ${#findings[@]} "einem installierten Paket" "${#findings[@]} installierten Paketen"): $(printf '%s; ' "${details[@]}")" \
         "Das heißt nicht, dass der Rechner angegriffen wurde. $fixes" "$todo"
     SUMMARY+=("[!]       Sicherheitsprüfung: hohe oder kritische Befunde in den Arch-Linux-Daten")
     for line in "${findings[@]}"; do
@@ -1750,7 +1756,7 @@ check_pacnew() {
     ((${#others[@]})) || return 0
 
     local new=0
-    fact "Für ${#others[@]} Einstellungsdateien gibt es eine neue oder gesicherte Fassung" \
+    fact "Für $(plural ${#others[@]} "eine Einstellungsdatei" "${#others[@]} Einstellungsdateien") gibt es eine neue oder gesicherte Fassung" \
         "Die bisherigen Einstellungen sind weiter aktiv und wurden nicht verändert." \
         "Nichts, solange alles funktioniert. Die neuen Fassungen nicht einfach übernehmen, sonst können eigene Einstellungen verloren gehen."
     for f in "${others[@]}"; do
@@ -1916,6 +1922,65 @@ check_smart() {
     return 0
 }
 
+same_disk() {
+    [[ -d $1 && $(df --output=source -- "$1" 2>/dev/null | tail -n 1) == $(df --output=source / 2>/dev/null | tail -n 1) ]]
+}
+
+# Nur Größen, nie Dateinamen. Löscht nichts.
+disk_usage() {
+    local name dir kb
+    while IFS='|' read -r name dir; do
+        same_disk "$dir" && [[ $dir != "$HOME" || $name == Persönlicher* ]] || continue
+        kb=$(timeout 60 sudo -n du -skx -- "$dir" 2>/dev/null | awk '{print $1}')
+        [[ $kb =~ ^[0-9]+$ ]] && ((kb >= 102400)) && printf '%s|%s: %s\n' "$kb" "$name" "$(human_size $((kb * 1024)))"
+    done < <(
+        echo "Papierkorb|${XDG_DATA_HOME:-$HOME/.local/share}/Trash"
+        echo "Downloads|$(xdg-user-dir DOWNLOAD 2>/dev/null)"
+        echo "Videos|$(xdg-user-dir VIDEOS 2>/dev/null)"
+        echo "Bilder|$(xdg-user-dir PICTURES 2>/dev/null)"
+        echo "Zwischenspeicher der Programme|${XDG_CACHE_HOME:-$HOME/.cache}"
+        echo "Daten der Flatpak-Programme|$HOME/.var/app"
+        echo "Flatpak-Programme|/var/lib/flatpak"
+        echo "Systemprotokolle|/var/log/journal"
+        echo "Persönlicher Ordner insgesamt|$HOME"
+    ) | sort -t '|' -k1,1rn | cut -d '|' -f 2-
+}
+
+check_disk() {
+    local avail size free usage note="" urgent=0
+    read -r avail size < <(df --output=avail,size -k / 2>/dev/null | tail -n 1)
+    [[ $avail =~ ^[0-9]+$ && $size =~ ^[1-9][0-9]*$ ]] || return 0
+    ((avail < MIN_FREE_KB || (avail < DISK_URGENT_KB && avail * 100 < size * DISK_URGENT_PCT))) && urgent=1
+    ((urgent || (avail < DISK_HINT_KB && avail * 100 < size * DISK_HINT_PCT))) || return 0
+    free=$(human_size $((avail * 1024)))
+    info "Der Speicherplatz wird knapp ($free frei) - messe, was viel Platz belegt (kann etwas dauern) ..."
+    usage=$(disk_usage | paste -sd ';' | sed 's/;/; /g')
+    : "${usage:=nicht messbar}"
+    [[ $(findmnt -no FSTYPE / 2>/dev/null) == btrfs ]] &&
+        note=" Gibt es Schnappschüsse, wird gelöschter Platz eventuell erst frei, wenn alte Schnappschüsse ersetzt sind."
+    if ((urgent)); then
+        err "Die Festplatte ist fast voll: nur noch $free frei."
+        SUMMARY+=("[FEHLER]  Die Festplatte ist fast voll: nur noch $free frei")
+        SUMMARY+=("          Handlungsempfehlung: Zuerst den Papierkorb leeren, dann den Ordner Downloads durchsehen. Sonst können Updates und Programme scheitern.")
+        SUMMARY+=("          Das belegt viel Platz: $usage")
+        FAILED=1
+        {
+            echo
+            echo "--- Festplatte fast voll ---"
+            echo "Hinweis: Auf der Systempartition sind nur noch $free von $(human_size $((size * 1024))) frei. Läuft sie ganz voll, können Updates und Programme scheitern.$note"
+            echo "Gemessene Größen (die Bereiche überschneiden sich teilweise): $usage"
+        } >>"$ERR_REPORT"
+        return 0
+    fi
+    is_new "disk-low"
+    SUMMARY+=("[!]       Der Speicherplatz wird knapp: noch $free frei")
+    SUMMARY+=("          Handlungsempfehlung: Bei Gelegenheit den Papierkorb leeren und den Ordner Downloads durchsehen.")
+    SUMMARY+=("          Das belegt viel Platz: $usage")
+    fact "Der Speicherplatz wird langsam knapp: noch $free frei" \
+        "Der Rechner funktioniert normal. Wird die Festplatte ganz voll, können Updates und Programme scheitern." \
+        "Bei Gelegenheit den Papierkorb leeren und den Ordner Downloads durchsehen. Gemessene Größen (teilweise überschneidend): $usage.$note"
+}
+
 phase_check() {
     check_smart
     check_packages
@@ -1923,6 +1988,7 @@ phase_check() {
     audit_packages "$REPO_OK"
     ((HOOKS_FAILED)) || check_kernel_eol
     clean_caches
+    check_disk
     check_reboot
 }
 
@@ -2064,7 +2130,9 @@ WENN ICH NACHFRAGE ODER WIR EINEN FEHLER BEHEBEN
 - Empfiehl keine Teil-Updates wie "pacman -Sy paketname". Manjaro bekommt Pakete später als Arch Linux.
 
 NUR WENN ICH SELBST NACH DEM ENTFERNEN FRAGE
-Schlage mir nie von dir aus vor, etwas zu entfernen. Frage ich danach, gilt:
+Schlage mir nie von dir aus vor, etwas zu entfernen.
+Einzige Ausnahme: Der Bericht sagt, dass der Speicherplatz knapp oder die Festplatte fast voll ist. Dann darfst du vorschlagen, den Papierkorb zu leeren und eigene Downloads durchzusehen. Sag dazu, dass geleerte Dateien endgültig weg sind. Persönliche Dateien wähle nur ich selbst aus.
+Frage ich nach dem Entfernen, gilt:
 - Frag mich zuerst, ob ich das Programm oder etwas, das es braucht, noch nutze. pacman kennt nur Programme, die es selbst installiert hat.
 - Zeig mir zuerst mit einem Befehl, der nichts verändert, was alles entfernt würde.
 - Entferne Pakete nur mit "sudo pacman -R", nie mit -Rs, -Rns, -Rc oder -Rdd.
