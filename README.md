@@ -1,6 +1,6 @@
 # Manjaro Update-Skript
 
-Ein Update-Skript für Manjaro Linux, das auch Nutzern mit wenig Linux-Erfahrung ein sicheres Gefühl gibt: Es aktualisiert das System, behebt häufige Probleme selbst, bleibt bei Fehlern offen und liefert einen fertigen Fehlerbericht, den man einfach in einen KI-Chat kopieren kann.
+Ein Update-Skript für Manjaro Linux, das auch Nutzern mit wenig Linux-Erfahrung ein sicheres Gefühl gibt: Es aktualisiert das System, behebt häufige Probleme selbst, bleibt bei Fehlern offen und liefert einen fertigen Update-Bericht, den man einfach in einen KI-Chat kopieren kann.
 
 Das Skript aktualisiert sich selbst von diesem Repository. Neue Versionen werden nur installiert, wenn sie vom Herausgeber digital signiert sind.
 
@@ -48,7 +48,7 @@ Prüfen, ob gefahrlos aktualisiert werden kann.
 | **2.2** | Akku fast leer: Bricht das Update mittendrin ab, kann das System beschädigt werden | Bei unter 30 % im Akkubetrieb warnen und bis zu 5 Minuten auf das Netzteil warten, sonst abbrechen. Hinweis, das Skript mit angeschlossenem Netzteil erneut zu starten | Schutz | eingebaut |
 | **2.3** | `/boot` ist voll (eigene Boot-Partition): Der neue Kernel passt nicht drauf, der Rechner startet danach nicht mehr | Nicht eingebaut, weil der Fall auf Manjaro sehr selten ist: Der Installer legt keine eigene `/boot`-Partition an, Manjaro überschreibt pro Kernel-Serie die alten Dateien statt sie zu sammeln, alte Kernel ohne Unterstützung entfernt Fall 7.10, und `pacman` prüft den Platz für den Kernel selbst | Schutz | verworfen |
 | **2.4** | Falsche Systemuhr: Signaturen gelten als „noch nicht gültig“, das Update scheitert | Ist die automatische Zeit-Synchronisation (NTP) aus, wird sie eingeschaltet. Läuft ein anderer Zeitdienst (`chrony`, `ntpd`), bleibt alles, wie es ist. Scheitert schon die Internet-Prüfung beim Start und liegt die Uhrzeit vor der letzten Paket-Installation, stellt das Skript die Uhr und prüft erneut. Klappt das nicht, meldet es die Uhr als Ursache statt „Keine Internetverbindung“, mit dem Hinweis, dass bei wiederholt falscher Uhr wahrscheinlich die Batterie auf der Hauptplatine (CMOS-Batterie) leer ist | automatisch | eingebaut |
-| **2.5** | Gesperrte Pakete (`IgnorePkg` in `/etc/pacman.conf`) führen zu Teil-Updates | Hinweis, welche installierten Pakete vom Update ausgeschlossen sind, mit Handlungsempfehlung. Nichts wird automatisch geändert, weil die Sperrung bewusst gesetzt sein kann. Scheitert das System-Update an einer Abhängigkeit und kommt ein gesperrtes Paket in der Fehlermeldung vor, steht zusätzlich im Fehlerbericht, dass die Sperrung das Update vermutlich blockiert | Hinweis | eingebaut |
+| **2.5** | Gesperrte Pakete (`IgnorePkg` in `/etc/pacman.conf`) führen zu Teil-Updates | Hinweis, welche installierten Pakete vom Update ausgeschlossen sind, mit Handlungsempfehlung. Nichts wird automatisch geändert, weil die Sperrung bewusst gesetzt sein kann. Scheitert das System-Update an einer Abhängigkeit und kommt ein gesperrtes Paket in der Fehlermeldung vor, steht zusätzlich im Update-Bericht, dass die Sperrung das Update vermutlich blockiert | Hinweis | eingebaut |
 | **2.6** | Kein Schnappschuss vor dem Update: Bei Problemen gibt es keinen Weg zurück | Bei Btrfs mit der Standard-Aufteilung von Manjaro werden Timeshift und `timeshift-autosnap-manjaro` nachinstalliert (Fall 4.5). Danach entsteht vor jedem Update automatisch ein Schnappschuss. Sonst erscheint ein Hinweis (siehe unten) | automatisch | eingebaut |
 
 **Zu 2.6 (Schnappschuss):** Timeshift ist eine Zeitmaschine nur für das System, also für Programme, Einstellungen und Kernel. Persönliche Daten in `/home` sichert es nicht. Geht ein Update schief, kann man das System auf den Stand vor dem Update zurücksetzen. Gegen einen Festplattenausfall hilft es nicht, dafür braucht man eine echte Datensicherung auf einem anderen Laufwerk.
@@ -79,14 +79,14 @@ Die System-Pakete mit `pacman -Syu` aktualisieren. Scheitert das Update, sucht d
 | **3.5** | Das Paket ist noch in den Manjaro-Paketquellen, passt aber nicht zur neuen Version einer Abhängigkeit (die Manjaro-Server sind noch nicht synchron) | Spiegelserver aktualisieren und neu versuchen. Klappt es nicht: Hinweis, das Skript in ein paar Tagen erneut zu starten | automatisch | eingebaut |
 | **3.6** | Das Paket wurde aus den Manjaro-Paketquellen entfernt und wird von nichts mehr gebraucht, auch nicht über eine Kette anderer Pakete | Die ganze Kette entfernen und das System-Update neu starten | automatisch | eingebaut |
 | **3.7** | Das Paket wurde entfernt und wird noch gebraucht, aber die **neuen** Versionen der abhängigen Pakete brauchen es nicht mehr | Nur dieses Paket entfernen (mit Sicherungskopie aus dem Paket-Cache) und das System-Update neu starten | automatisch | eingebaut |
-| **3.8** | Das Paket wurde von Manjaro ins AUR verschoben und wird noch gebraucht | Paket vorübergehend entfernen (mit Sicherungskopie) und das System-Update ausführen. In Kapitel 5 wird die passende neue Version mit `yay` aus dem AUR installiert. Scheitert der AUR-Bau: Fehlerbericht mit Handlungsempfehlung | automatisch | eingebaut |
-| **3.9** | Das Paket wurde entfernt, wird noch gebraucht und existiert auch nicht im AUR | Nichts löschen, Fehlerbericht mit Handlungsempfehlung | Hinweis | eingebaut |
-| **3.10** | Das Paket wurde vom Nutzer selbst installiert | Nichts löschen, Fehlerbericht mit Handlungsempfehlung | Hinweis | eingebaut |
+| **3.8** | Das Paket wurde von Manjaro ins AUR verschoben und wird noch gebraucht | Paket vorübergehend entfernen (mit Sicherungskopie) und das System-Update ausführen. In Kapitel 5 wird die passende neue Version mit `yay` aus dem AUR installiert. Scheitert der AUR-Bau: Update-Bericht mit Handlungsempfehlung | automatisch | eingebaut |
+| **3.9** | Das Paket wurde entfernt, wird noch gebraucht und existiert auch nicht im AUR | Nichts löschen, Update-Bericht mit Handlungsempfehlung | Hinweis | eingebaut |
+| **3.10** | Das Paket wurde vom Nutzer selbst installiert | Nichts löschen, Update-Bericht mit Handlungsempfehlung | Hinweis | eingebaut |
 | **3.11** | Ein offizielles Paket wird durch ein anderes ersetzt (`Replace X with Y?`) | `pacman` erledigt das automatisch | automatisch | eingebaut |
-| **3.12** | Paketkonflikt (`X and Y are in conflict. Remove Y?`): Mit `--noconfirm` antwortet `pacman` „Nein“, das Update scheitert | Wie bei 3.6/3.7: Wird Y von nichts mehr gebraucht und nur als Abhängigkeit installiert, automatisch entfernen. Sonst Fehlerbericht. Bisher gibt es nur einen allgemeinen Hinweis im Fehlerbericht | automatisch | teilweise |
-| **3.13** | Dateikonflikt (`exists in filesystem`), z.B. durch `pip install` ohne Paketverwaltung | Fehlerbericht mit verständlichem Hinweis, welche Datei betroffen ist und woher sie stammt. Kein automatisches Überschreiben, das ist zu riskant. Bisher gibt es nur einen allgemeinen Hinweis | Hinweis | teilweise |
-| **3.14** | Ein Schritt nach der Installation scheitert (z.B. Initramfs erzeugen, NVIDIA-/DKMS-Module bauen), obwohl die Pakete schon installiert sind | Nach jedem System-Update die Ausgabe der Nacharbeiten durchsuchen, egal ob `pacman` Erfolg meldet. Betrifft der Fehler Initramfs, Kernel-Module (DKMS, NVIDIA), GRUB oder Microcode: rote Warnung „Rechner NOCH NICHT neu starten“, Fehler und Abschnitt im Fehlerbericht. Der Neustart-Hinweis aus 7.6 und die Kernel-Schritte aus 7.5 und 7.10 entfallen dann. Andere fehlgeschlagene Nacharbeiten: nur ein gelber Hinweis. Er wird bei den nächsten Läufen wiederholt, bis der Schritt wieder fehlerfrei gelaufen ist | Hinweis | eingebaut |
-| **3.15** | Der automatische Timeshift-Schnappschuss vor dem Update scheitert. Der Haken von `timeshift-autosnap` bricht dann das ganze Update ab | Update einmal ohne Schnappschuss wiederholen (`SKIP_AUTOSNAP=1`), beim System-Update und beim AUR-Update. Das wird als Fehler gemeldet und steht im Fehlerbericht, damit Timeshift repariert wird | automatisch | eingebaut |
+| **3.12** | Paketkonflikt (`X and Y are in conflict. Remove Y?`): Mit `--noconfirm` antwortet `pacman` „Nein“, das Update scheitert | Wie bei 3.6/3.7: Wird Y von nichts mehr gebraucht und nur als Abhängigkeit installiert, automatisch entfernen. Sonst Update-Bericht. Bisher gibt es nur einen allgemeinen Hinweis im Update-Bericht | automatisch | teilweise |
+| **3.13** | Dateikonflikt (`exists in filesystem`), z.B. durch `pip install` ohne Paketverwaltung | Update-Bericht mit verständlichem Hinweis, welche Datei betroffen ist und woher sie stammt. Kein automatisches Überschreiben, das ist zu riskant. Bisher gibt es nur einen allgemeinen Hinweis | Hinweis | teilweise |
+| **3.14** | Ein Schritt nach der Installation scheitert (z.B. Initramfs erzeugen, NVIDIA-/DKMS-Module bauen), obwohl die Pakete schon installiert sind | Nach jedem System-Update die Ausgabe der Nacharbeiten durchsuchen, egal ob `pacman` Erfolg meldet. Betrifft der Fehler Initramfs, Kernel-Module (DKMS, NVIDIA), GRUB oder Microcode: rote Warnung „Rechner NOCH NICHT neu starten“, Fehler und Abschnitt im Update-Bericht. Der Neustart-Hinweis aus 7.6 und die Kernel-Schritte aus 7.5 und 7.10 entfallen dann. Andere fehlgeschlagene Nacharbeiten: nur ein gelber Hinweis. Er wird bei den nächsten Läufen wiederholt, bis der Schritt wieder fehlerfrei gelaufen ist | Hinweis | eingebaut |
+| **3.15** | Der automatische Timeshift-Schnappschuss vor dem Update scheitert. Der Haken von `timeshift-autosnap` bricht dann das ganze Update ab | Update einmal ohne Schnappschuss wiederholen (`SKIP_AUTOSNAP=1`), beim System-Update und beim AUR-Update. Das wird als Fehler gemeldet und steht im Update-Bericht, damit Timeshift repariert wird | automatisch | eingebaut |
 
 **Absicherung bei 3.6 bis 3.8:**
 
@@ -107,7 +107,7 @@ Nur nach erfolgreichem System-Update. Schlägt das System-Update fehl, werden ke
 | **4.3** | `pacman-contrib` fehlt (enthält `paccache` zum Aufräumen des Paket-Caches, Fall 7.8) | Aus den offiziellen Paketquellen installieren | automatisch | eingebaut |
 | **4.4** | `smartmontools` fehlt (enthält `smartctl` für die Festplatten-Prüfung, Fall 7.17) | Aus den offiziellen Paketquellen installieren | automatisch | eingebaut |
 | **4.5** | Timeshift fehlt auf einem Btrfs-System mit Unterbereich `@` (Fall 2.6), oder es fehlt `grub-btrfs` für die Schnappschüsse im Startmenü | `timeshift` und `timeshift-autosnap-manjaro` aus den offiziellen Paketquellen installieren. Nutzt der Rechner GRUB, zusätzlich `grub-btrfs`. Das Startmenü wird beim nächsten Schnappschuss automatisch ergänzt | automatisch | eingebaut |
-| **4.6** | Werkzeug für die Zwischenablage fehlt (für den Fehlerbericht und den WARTUNGS-BERICHT) | Bei einer grafischen Sitzung aus den offiziellen Paketquellen installieren: `xclip` unter X11, `wl-clipboard` unter Wayland. Ohne grafische Oberfläche wird nichts installiert | automatisch | eingebaut |
+| **4.6** | Werkzeug für die Zwischenablage fehlt (für den UPDATE-BERICHT) | Bei einer grafischen Sitzung aus den offiziellen Paketquellen installieren: `xclip` unter X11, `wl-clipboard` unter Wayland. Ohne grafische Oberfläche wird nichts installiert | automatisch | eingebaut |
 
 ### 5. AUR-Update
 
@@ -124,9 +124,9 @@ Nur nach erfolgreichem System-Update und wenn `yay` installiert ist. Zuerst werd
 | Fall | Situation | Lösung | Art | Status |
 |---|---|---|---|---|
 | **6.1** | Beschädigte Flatpak-Installation | Flatpak-Installation reparieren | automatisch | eingebaut |
-| **6.2** | Eine Flatpak-Laufzeitumgebung bekommt keine Sicherheitsupdates mehr (end-of-life) | Hinweis mit Befehl, um die betroffenen Apps anzuzeigen | Hinweis | eingebaut |
+| **6.2** | Ein Flatpak-Programm baut auf einer veralteten Grundlage auf, die keine Sicherheitsupdates mehr bekommt (end-of-life) | Hinweis mit den Namen der betroffenen Programme. Ändern kann das nur der Hersteller | Hinweis | eingebaut |
 | **6.3** | Ungenutzte Flatpak-Laufzeitumgebungen belegen Platz und bekommen teils keine Updates mehr | `flatpak uninstall --unused` ausführen. Entfernt nur Teile, die keine App mehr braucht | automatisch | geplant |
-| **6.4** | Snap-Pakete werden nicht aktualisiert | Ist `snap` installiert, `sudo snap refresh` ausführen. Scheitert das und läuft der Dienst `snapd` nicht, wird er einmal gestartet. Er wird nicht dauerhaft eingeschaltet, kann aber bis zum nächsten Neustart weiterlaufen. Scheitert das, Fehlerbericht mit Hinweis | automatisch | eingebaut |
+| **6.4** | Snap-Pakete werden nicht aktualisiert | Ist `snap` installiert, `sudo snap refresh` ausführen. Scheitert das und läuft der Dienst `snapd` nicht, wird er einmal gestartet. Er wird nicht dauerhaft eingeschaltet, kann aber bis zum nächsten Neustart weiterlaufen. Scheitert das, Update-Bericht mit Hinweis | automatisch | eingebaut |
 
 ### 7. Nachkontrolle
 
@@ -134,29 +134,29 @@ Hier wird **nichts automatisch gelöscht**, außer beim Paket-Cache (7.8), bei a
 
 | Fall | Situation | Lösung | Art | Status |
 |---|---|---|---|---|
-| **7.1** | Verwaiste Pakete: Sie wurden nur als Abhängigkeit installiert und werden von keinem Programm mehr gebraucht (oft Bauwerkzeuge alter AUR-Installationen) | Liste mit Gesamtgröße anzeigen und erklären, wie man nicht genutzte Pakete entfernt. Kein automatisches Löschen, weil man manche davon direkt nutzen kann (z.B. Java, Go oder `rustup`). Belegen sie zusammen mehr als 2 GB, kommen sie in den WARTUNGS-BERICHT (siehe unten) | Hinweis | eingebaut |
+| **7.1** | Verwaiste Pakete: Sie wurden nur als Abhängigkeit installiert und werden von keinem Programm mehr gebraucht (oft Bauwerkzeuge alter AUR-Installationen) | Liste mit Gesamtgröße anzeigen und erklären, wie man nicht genutzte Pakete entfernt. Kein automatisches Löschen, weil man manche davon direkt nutzen kann (z.B. Java, Go oder `rustup`). Belegen sie zusammen mehr als 2 GB, kommen sie in den UPDATE-BERICHT (siehe unten) | Hinweis | eingebaut |
 | **7.2** | Ein Fremdpaket existiert weder in den Manjaro-Paketquellen noch im AUR und bekommt nie wieder Updates | Hinweis „bekommt keine Updates mehr“ mit Handlungsempfehlung. Gibt sich das Paket als ein Paket aus, das es in den Paketquellen gibt (z.B. `linux-firmware-meta` → `linux-firmware`), nennt der Hinweis diesen Nachfolger und den Befehl zum Wechsel. Zum Entfernen wird `pacman -R` empfohlen, nicht `-Rs`, weil `-Rs` bei Sammelpaketen wichtige Pakete wie Firmware mitentfernen kann | Hinweis | eingebaut |
 | **7.3** | Ein AUR-Paket hat keinen Betreuer mehr oder ist seit mindestens 90 Tagen als veraltet markiert | Hinweis „im AUR nicht mehr gepflegt“ mit Handlungsempfehlung | Hinweis | eingebaut |
 | **7.4** | Ein installiertes Paket hat eine bekannte hohe (`High`) oder kritische (`Critical`) Sicherheitslücke | Hinweis mit Handlungsempfehlung (siehe unten) | Hinweis | eingebaut |
 | **7.5** | Der installierte Kernel wird von Manjaro nicht mehr unterstützt: keine Sicherheitsupdates mehr, Treiber gehen irgendwann kaputt | Hinweisblock mit Foto-Anweisung und Notfallschritten. Der neueste LTS-Kernel wird nur installiert, wenn der Nutzer genau `KERNEL UPDATE` eintippt (siehe unten) | Hinweis | eingebaut |
 | **7.6** | Neustart nötig (neuer Kernel, `systemd`, `glibc`): Bis zum Neustart können Geräte wie USB oder WLAN ausfallen | Hinweis „Bitte neu starten“ mit Grund, wenn die Treiberdateien des laufenden Kernels fehlen (Kernel wurde aktualisiert) oder in diesem Lauf `systemd`, `glibc`, Firmware (`linux-firmware`), Prozessor-Microcode (`intel-ucode`, `amd-ucode`) oder ein NVIDIA-Treiber aktualisiert wurde. Kein automatischer Neustart. Hat Fall 7.5 schon zum Neustart geraten, erscheint kein zweiter Hinweis | Hinweis | eingebaut |
-| **7.7** | `.pacnew`-Dateien: Neue Konfigurationsdateien (z.B. `/etc/pacman.conf.pacnew`) wurden nicht übernommen, was später zu Fehlern führen kann | Hinweis mit Liste und eigener, fertiger Frage an eine KI (WARTUNGS-BERICHT, siehe unten). Kein automatisches Zusammenführen, das ist zu riskant. Nur `/etc/pacman.d/mirrorlist.pacnew` wird automatisch gelöscht | Hinweis | eingebaut |
+| **7.7** | `.pacnew`-Dateien: Neue Konfigurationsdateien (z.B. `/etc/pacman.conf.pacnew`) wurden nicht übernommen, was später zu Fehlern führen kann | Hinweis mit Liste und eigener, fertiger Frage an eine KI (UPDATE-BERICHT, siehe unten). Kein automatisches Zusammenführen, das ist zu riskant. Nur `/etc/pacman.d/mirrorlist.pacnew` wird automatisch gelöscht | Hinweis | eingebaut |
 | **7.8** | Der Paket-Cache wächst unbegrenzt (oft mehrere GB) | Nur nach erfolgreichem System-Update aufräumen (siehe unten). Der frei gewordene Platz steht in der Zusammenfassung | automatisch | eingebaut |
 | **7.9** | Firmware-Updates (BIOS, SSD, Dock) über `fwupd` | Nur Hinweis, dass Updates verfügbar sind. Firmware automatisch einzuspielen ist zu riskant | Hinweis | geplant |
 | **7.10** | Nach einem Kernel-Wechsel (7.5) bleibt der alte Kernel ohne Sicherheitsupdates installiert. Er belegt Platz auf `/boot` und steht weiter im Startmenü | Automatisch mit `mhwd-kernel -r` entfernen (siehe unten) | automatisch | eingebaut |
 | **7.11** | Die Systempartition ist nach dem Update fast voll (über 90 %). Läuft sie voll, scheitern Updates und Programme | Hinweis mit freiem Platz und Tipps zum Aufräumen | Hinweis | geplant |
-| **7.12** | Ein Hintergrunddienst des Systems ist abgestürzt (`systemctl --failed`) | Hinweis mit Namen der Dienste. Details kommen in den Fehlerbericht für die KI | Hinweis | geplant |
+| **7.12** | Ein Hintergrunddienst des Systems ist abgestürzt (`systemctl --failed`) | Hinweis mit Namen der Dienste. Details kommen in den Update-Bericht für die KI | Hinweis | geplant |
 | **7.13** | Die Systemprotokolle (Journal) belegen viel Platz | Protokolle, die älter als 4 Wochen sind, löschen. Vorher prüfen, ob Manjaro sie nicht schon selbst begrenzt | automatisch | geplant |
 | **7.14** | Die regelmäßige SSD-Pflege (TRIM, `fstrim.timer`) ist ausgeschaltet. Die SSD wird mit der Zeit langsamer | Einschalten | automatisch | geplant |
 | **7.15** | Alte Btrfs-Schnappschüsse belegen unbemerkt viel Platz | Hinweis, wenn sie sehr viel Platz belegen. Nichts automatisch löschen | Hinweis | geplant |
 | **7.16** | Caches von Programmierwerkzeugen (`pip`, `npm`, `cargo`, `go`) wachsen auf viele GB | Aufräumen mit den Befehlen der jeweiligen Werkzeuge. Betrifft nur Rechner, auf denen programmiert wird | automatisch | geplant |
-| **7.17** | Eine Festplatte meldet über ihre Selbstdiagnose (SMART), dass sie bald ausfällt. Ohne Warnung droht Datenverlust | Gespeicherten Zustand jeder Festplatte abfragen (kein langer Test, siehe unten). Bei Problemen deutliche Warnung „Sofort Daten sichern!“ und Fehlerbericht | Hinweis | eingebaut |
+| **7.17** | Eine Festplatte meldet über ihre Selbstdiagnose (SMART), dass sie bald ausfällt. Ohne Warnung droht Datenverlust | Gespeicherten Zustand jeder Festplatte abfragen (kein langer Test, siehe unten). Bei Problemen deutliche Warnung „Sofort Daten sichern!“ und Update-Bericht | Hinweis | eingebaut |
 
 **Zu 7.2 und 7.3:** Für diese Prüfung fragt das Skript die Namen der Fremdpakete beim AUR ab. Ist das AUR nicht erreichbar, wird die Prüfung mit einem Hinweis übersprungen.
 
 **Zu 7.4 (Sicherheitsprüfung):** Ist `arch-audit` installiert, prüft das Skript die installierten Pakete anhand der Sicherheitsdaten von Arch Linux. Die Prüfung läuft auch dann, wenn das System-Update fehlgeschlagen ist. Die Handlungsempfehlung hängt vom System-Update ab:
 
-- **System-Update fehlgeschlagen:** Zuerst den Fehler beim System-Update mithilfe des Fehlerberichts beheben und das Skript dann erneut starten, damit verfügbare Sicherheitsupdates installiert werden.
+- **System-Update fehlgeschlagen:** Zuerst den Fehler beim System-Update mithilfe des Update-Berichts beheben und das Skript dann erneut starten, damit verfügbare Sicherheitsupdates installiert werden.
 - **System-Update erfolgreich:** Die genannten Programme vorerst nur bei Bedarf nutzen und das Skript in ein paar Tagen erneut starten. Manjaro testet die Korrektur möglicherweise noch, oder die Entwickler arbeiten noch daran.
 
 Ohne hohe oder kritische Befunde steht in der Zusammenfassung `[OK]`. Die Daten von Arch Linux ersetzen keine vollständige Sicherheitsprüfung für Manjaro.
@@ -170,12 +170,12 @@ Ohne hohe oder kritische Befunde steht in der Zusammenfassung `[OK]`. Die Daten 
 - **Danach nur noch neu starten:** Die Rückfragen von `pacman` beantwortet das Skript automatisch mit der Voreinstellung. Ist das System nicht aktuell, bricht `mhwd-kernel` dadurch sicher ab. Ob der Kernel wirklich installiert wurde, prüft das Skript selbst, weil `mhwd-kernel` auch bei Fehlern Erfolg meldet.
 - **Keine Installationsfrage**, wenn das System-Update fehlgeschlagen ist oder kernel.org nicht erreichbar ist. Dann erscheint nur ein Hinweis mit Handlungsempfehlung.
 
-**Zu 7.1 (nicht mehr gebrauchte Pakete):** Das Skript löscht diese Pakete nie selbst. Belegen sie zusammen mehr als 2 GB, erscheint im WARTUNGS-BERICHT eine fertige Frage an eine KI. Darin steht für jedes Paket die Größe, die Beschreibung und eine Gruppe: „bringt Befehle mit“ (wird vielleicht direkt benutzt) oder „Bibliothek oder Daten“. Die KI soll die Pakete in „kann weg“ und „besser behalten“ einteilen, bei Werkzeugen erst nachfragen, ob man sie nutzt, und einen Befehl zum Entfernen (ohne `-s`) sowie einen zum Zurückholen geben.
+**Zu 7.1 (nicht mehr gebrauchte Pakete):** Das Skript löscht diese Pakete nie selbst. Belegen sie zusammen mehr als 2 GB, erscheint im UPDATE-BERICHT eine fertige Frage an eine KI. Darin steht für jedes Paket die Größe, die Beschreibung und eine Gruppe: „bringt Befehle mit“ (wird vielleicht direkt benutzt) oder „Bibliothek oder Daten“. Die KI soll die Pakete in „kann weg“ und „besser behalten“ einteilen, bei Werkzeugen erst nachfragen, ob man sie nutzt, und einen Befehl zum Entfernen (ohne `-s`) sowie einen zum Zurückholen geben.
 
 **Zu 7.7 (`.pacnew`-Dateien):** Bringt ein Paket eine neue Einstellungsdatei mit, die Datei auf dem Rechner wurde aber vorher verändert, überschreibt `pacman` sie nicht. Die neue Fassung liegt dann daneben, z.B. als `/etc/pacman.conf.pacnew`. Meistens ist das harmlos, manchmal fehlt dadurch eine wichtige Änderung. Das Skript sucht in `/etc` nach solchen Dateien:
 
 - **`/etc/pacman.d/mirrorlist.pacnew`** wird automatisch gelöscht. Die Liste der Spiegelserver verwaltet Manjaro selbst mit `pacman-mirrors`. Eine `.pacnew`-Datei ist nie aktiv, das Löschen ändert am System nichts.
-- **Alle anderen** stehen in der Zusammenfassung. Zusätzlich erscheint am Ende ein **WARTUNGS-BERICHT**, auch wenn das Update fehlerfrei war. Er ist wie der Fehlerbericht als fertige Frage an eine KI formuliert und enthält die Unterschiede zwischen alter und neuer Fassung (höchstens 40 Zeilen je Datei). Ganz am Ende fragt das Skript, ob der Bericht in die Zwischenablage kopiert werden soll – dann reicht im KI-Chat ein Einfügen mit Strg+V (Fall 4.6).
+- **Alle anderen** stehen in der Zusammenfassung. Zusätzlich erscheint am Ende ein **UPDATE-BERICHT**, auch wenn das Update fehlerfrei war. Das geschieht nur einmal, solange keine neue Fassung dazukommt. Der Bericht enthält die Unterschiede zwischen alter und neuer Fassung (ohne Kommentare, höchstens 150 Zeilen je Datei). Ganz am Ende fragt das Skript, ob der Bericht in die Zwischenablage kopiert werden soll – dann reicht im KI-Chat ein Einfügen mit Strg+V (Fall 4.6).
 - **Benutzerkonten-Dateien** (`/etc/passwd`, `/etc/shadow`, `/etc/group`, `/etc/gshadow`) und `.pacsave`-Dateien stehen nur mit Namen im Bericht, nie mit Inhalt.
 - **Datenschutz:** Vor dem Bericht steht eine rote Warnung. Einstellungsdateien können private Daten enthalten. Bitte den Text vor dem Absenden vollständig lesen und Passwörter, Schlüssel und private Namen löschen.
 
@@ -189,13 +189,13 @@ Ohne hohe oder kritische Befunde steht in der Zusammenfassung `[OK]`. Die Daten 
 **Zu 7.17 (Festplatten-Gesundheit):** Jede Festplatte und SSD überwacht sich dauerhaft selbst (SMART) und speichert ein Urteil: gesund oder „fällt bald aus“. Das Skript fragt nur dieses Urteil ab. Das dauert unter einer Sekunde, es läuft kein Test und es wird nichts auf die Platte geschrieben. Die Prüfung läuft erst in der Nachkontrolle, weil das nötige Werkzeug (Fall 4.4) erst nach dem System-Update installiert wird.
 
 - **Gesund:** keine Meldung.
-- **Defekt droht:** rote Warnung „SOFORT alle wichtigen Daten sichern!“, Fehler in der Zusammenfassung und die SMART-Details im Fehlerbericht. Seriennummer und Gerätekennungen werden daraus entfernt.
+- **Defekt droht:** rote Warnung „SOFORT alle wichtigen Daten sichern!“, Fehler in der Zusammenfassung und die SMART-Details im Update-Bericht. Seriennummer und Gerätekennungen werden daraus entfernt.
 - **Nicht abfragbar** (z.B. Platte im Ruhezustand, sie wird nicht geweckt): graue Notiz.
 - **Übersprungen:** USB-Geräte (unterstützen SMART meist nicht) und Laufwerke im Arbeitsspeicher (`zram`).
 
 ### 8. Abschluss
 
-Zusammenfassung anzeigen und bei Fehlern einen Fehlerbericht ausgeben (siehe [Das Ergebnis verstehen](#das-ergebnis-verstehen) und [Wenn ein Fehler auftritt](#wenn-ein-fehler-auftritt)).
+Zusammenfassung anzeigen und, wenn nötig, einen Update-Bericht ausgeben (siehe [Das Ergebnis verstehen](#das-ergebnis-verstehen) und [Wenn ein Fehler auftritt](#wenn-ein-fehler-auftritt)).
 
 ---
 
@@ -307,8 +307,15 @@ Am Ende steht ein farbiger Balken:
 
 | Balken | Bedeutung |
 |---|---|
-| **pink**: `UPDATE ERFOLGREICH ABGESCHLOSSEN` | Alles in Ordnung. Steht darunter ein gelber Hinweis, bitte die `[!]`-Zeilen lesen. |
-| **rot**: `UPDATE MIT FEHLERN BEENDET` | Etwas konnte nicht automatisch behoben werden. Darüber steht der Fehlerbericht. |
+| **pink**: `UPDATE ERFOLGREICH` | Alles lief durch. Steht darunter ein gelber Hinweis, bitte die `[!]`-Zeilen lesen. |
+| **orange**: `UPDATE MIT FEHLERN` | Das System ist aktuell, aber etwas anderes hat nicht geklappt, z.B. ein AUR-Paket oder Flatpak. Auch eine Festplatte mit drohendem Defekt zählt dazu. Darüber steht der Update-Bericht. |
+| **rot**: `UPDATE FEHLGESCHLAGEN` | Das System-Update ist gescheitert, wurde abgebrochen, oder ein Neustart wäre gefährlich. Darüber steht der Update-Bericht. Ist die Ursache klar (z.B. kein Internet, falsches Passwort, leerer Akku), steht dort nur die Lösung. |
+
+**Update-Bericht ohne Fehler:** Er erscheint bei einem erfolgreichen Update nur, wenn etwas Neues zu erledigen ist: eine neue `.pacnew`- oder `.pacsave`-Datei, oder nicht mehr gebrauchte Pakete belegen erstmals mehr als 2 GB. Danach steht nur noch „schon gemeldet“ in der Zusammenfassung. Das Skript merkt sich das in `~/.cache/manjaro-update/gemeldet`. Um den Bericht noch einmal zu sehen, diese Merkliste löschen und das Skript erneut starten:
+
+```
+rm ~/.cache/manjaro-update/gemeldet
+```
 
 Die Zeilen der Zusammenfassung:
 
@@ -323,15 +330,15 @@ Die Zeilen der Zusammenfassung:
 
 ## Wenn ein Fehler auftritt
 
-Der Fehlerbericht ist bereits als Frage an eine KI formuliert (z.B. ChatGPT, Claude, Le Chat). Man muss nichts dazu erklären:
+Der Update-Bericht ist bereits als Frage an eine KI formuliert (z.B. ChatGPT, Claude, Le Chat). Man muss nichts dazu erklären:
 
 1. Den Bericht kurz durchlesen (siehe [Datenschutz](#datenschutz)).
-2. Am Ende fragt das Skript, ob der Fehlerbericht in die Zwischenablage kopiert werden soll. Mit Enter bestätigen.
+2. Am Ende fragt das Skript, ob der Update-Bericht in die Zwischenablage kopiert werden soll. Mit Enter bestätigen.
 3. Im KI-Chat mit Strg+V einfügen und abschicken.
 
-Erscheint die Frage nicht (z.B. ohne grafische Oberfläche): Den Text zwischen `FEHLERBERICHT ANFANG` und `FEHLERBERICHT ENDE` mit der Maus markieren und mit Strg+Umschalt+C kopieren. Gibt es zusätzlich einen WARTUNGS-BERICHT, fragt das Skript danach extra. Erst den Fehlerbericht einfügen, weil der zweite Bericht ihn in der Zwischenablage ersetzt.
+Erscheint die Frage nicht (z.B. ohne grafische Oberfläche): Den Text zwischen `UPDATE-BERICHT ANFANG` und `UPDATE-BERICHT ENDE` mit der Maus markieren und mit Strg+Umschalt+C kopieren.
 
-Die KI wird darin gebeten, die Ursache einfach zu erklären, zu sagen, ob man handeln muss oder abwarten kann, Befehle einzeln zum Kopieren zu liefern und vor riskanten Schritten zu warnen.
+Was dringend ist und ob ein Neustart nötig ist, legt das Skript selbst fest. Die KI soll das nur in einfache Worte übersetzen, nicht raten und nicht unnötig beunruhigen. Technische Einzelheiten stehen für Nachfragen ebenfalls im Bericht. Trotzdem können KI-Antworten falsch sein. Im Zweifel nichts ändern und nachfragen.
 
 Die vollständigen Protokolle liegen in `~/.cache/manjaro-update/`. Aufbewahrt werden die letzten 10 Läufe und zusätzlich der letzte Lauf jedes der letzten 10 Tage.
 
@@ -392,12 +399,12 @@ Was passiert, wenn …
 
 ## Datenschutz
 
-- Im Fehlerbericht und im WARTUNGS-BERICHT werden der persönliche Ordnerpfad (`/home/name` → `~`), der Benutzername, der Rechnername und Geräte-Kennungen (UUID, z.B. aus der GRUB-Einstellung) automatisch ersetzt. Allgemeine Namen wie `manjaro` oder `admin` bleiben stehen, weil sonst Paketnamen und Befehle im Bericht unbrauchbar würden. Liegt der Bericht nach der Rückfrage in der Zwischenablage, kann ihn theoretisch jedes laufende Programm lesen, bis etwas anderes kopiert wird.
+- Im UPDATE-BERICHT werden der persönliche Ordnerpfad (`/home/name` → `~`), der Benutzername, der Rechnername und Geräte-Kennungen (UUID, z.B. aus der GRUB-Einstellung) automatisch ersetzt. Allgemeine Namen wie `manjaro` oder `admin` bleiben stehen, weil sonst Paketnamen und Befehle im Bericht unbrauchbar würden. Liegt der Bericht nach der Rückfrage in der Zwischenablage, kann ihn theoretisch jedes laufende Programm lesen, bis etwas anderes kopiert wird.
 - Der Bericht enthält weiterhin Systemdaten (Manjaro-Version, Kernel, Desktop, Programmversionen) und Paketnamen. Diese werden an den KI-Anbieter gesendet. Bitte vor dem Absenden kurz durchlesen.
 - Die Protokolle in `~/.cache/manjaro-update/` sind **nicht** anonymisiert.
-- Der WARTUNGS-BERICHT kann zusätzlich die Namen, Größen und (öffentlichen) Beschreibungen nicht mehr gebrauchter Pakete enthalten (Fall 7.1).
-- Der Teil zu Einstellungsdateien im WARTUNGS-BERICHT (Fall 7.7) enthält Ausschnitte aus Einstellungsdateien in `/etc`. Er wird anonymisiert wie der Fehlerbericht, kann aber trotzdem private Daten enthalten. Bitte vor dem Absenden vollständig lesen. Er erscheint auf dem Bildschirm, kommt nur nach Zustimmung in die Zwischenablage und wird bewusst **nicht** ins Protokoll geschrieben, weil manche dieser Dateien sonst nur der Administrator lesen darf.
-- Meldet eine Festplatte einen drohenden Defekt (Fall 7.17), stehen ihre SMART-Details im Fehlerbericht. Seriennummer und Gerätekennungen (WWN, EUI-64, NGUID) werden vorher entfernt.
+- Der UPDATE-BERICHT kann zusätzlich die Namen, Größen und (öffentlichen) Beschreibungen nicht mehr gebrauchter Pakete enthalten (Fall 7.1).
+- Der Teil zu Einstellungsdateien im UPDATE-BERICHT (Fall 7.7) enthält Ausschnitte aus Einstellungsdateien in `/etc`. Er wird ebenfalls anonymisiert, und Werte hinter Wörtern wie `password`, `secret` oder `token` werden entfernt. Er kann trotzdem private Daten enthalten. Bitte vor dem Absenden vollständig lesen. Er erscheint auf dem Bildschirm, kommt nur nach Zustimmung in die Zwischenablage und wird bewusst **nicht** ins Protokoll geschrieben, weil manche dieser Dateien sonst nur der Administrator lesen darf.
+- Meldet eine Festplatte einen drohenden Defekt (Fall 7.17), stehen ihre SMART-Details im Update-Bericht. Seriennummer und Gerätekennungen (WWN, EUI-64, NGUID) werden vorher entfernt.
 - Das Skript selbst sendet keine Daten. Es ruft nur die Paketquellen, das AUR, Flathub, GitHub (api.github.com und raw.githubusercontent.com für die Selbstaktualisierung), kernel.org (Liste der Kernel-Versionen, Fall 7.5), bei Rust über `rustup` static.rust-lang.org (nur wenn ein AUR-Paket ein neueres Rust braucht, Fall 5.3), ist `snap` installiert die Snap-Verwaltung von Canonical (snapcraft.io, Fall 6.4) sowie zur Internetprüfung manjaro.org, archlinux.org und flathub.org auf. Ist die automatische Zeit-Synchronisation eingeschaltet (Fall 2.4), fragt das System zusätzlich einen Zeitserver nach der Uhrzeit. Diese Dienste sehen dabei, wie bei jedem Abruf, die IP-Adresse des Rechners.
 - Für die Prüfung der Fremdpakete (Fälle 3.8, 7.2 und 7.3) sendet das Skript die Namen der installierten Pakete, die nicht aus den Manjaro-Paketquellen stammen, an das AUR (`aur.archlinux.org`). `yay` macht das bei jedem AUR-Update ebenfalls.
 

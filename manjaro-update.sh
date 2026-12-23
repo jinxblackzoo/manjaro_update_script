@@ -21,13 +21,13 @@ WAS MACHT DAS SKRIPT?
     6. Flatpak und Snap: Programme aktualisieren, Flatpak reparieren
     7. Nachkontrolle:    Hinweise zu nicht mehr benötigten oder nicht
                          mehr gepflegten Paketen und Sicherheitslücken
-    8. Abschluss:        Zusammenfassung, Fehlerbericht und
-                         Wartungs-Bericht
+    8. Abschluss:        Zusammenfassung und, wenn nötig, ein
+                         Update-Bericht für einen KI-Chat
 
   Alle Fälle mit Lösung stehen nach Kapiteln sortiert in der README.md.
 
   Kann ein Fehler nicht behoben werden, bleibt das Fenster offen und
-  es erscheint ein FEHLERBERICHT, den man kopieren und weitergeben kann.
+  es erscheint ein UPDATE-BERICHT, den man kopieren und weitergeben kann.
 
   Das Skript aktualisiert sich bei jedem Start selbst von GitHub:
   https://github.com/jinxblackzoo/manjaro_update_script
@@ -156,16 +156,16 @@ manjaro-update
 
 WENN EIN FEHLER AUFTRITT
 ------------------------
-  - Der Fehlerbericht ist fertig als Frage an eine KI formuliert
+  - Der Update-Bericht ist fertig als Frage an eine KI formuliert
     (z.B. ChatGPT, Claude, Le Chat). Man muss nichts dazu erklären.
   - Am Ende fragt das Skript, ob der Bericht in die Zwischenablage
     kopiert werden soll. Enter drücken, dann im KI-Chat mit Strg+V
     einfügen und abschicken.
-  - Erscheint die Frage nicht: Den Text zwischen "FEHLERBERICHT
-    ANFANG" und "FEHLERBERICHT ENDE" mit der Maus markieren und mit
+  - Erscheint die Frage nicht: Den Text zwischen "UPDATE-BERICHT
+    ANFANG" und "UPDATE-BERICHT ENDE" mit der Maus markieren und mit
     Strg+Umschalt+C kopieren.
-  - Auch ohne Fehler kann ein WARTUNGS-BERICHT erscheinen, z.B. zu
-    neuen Einstellungsdateien. Er wird genauso kopiert.
+  - Auch ohne Fehler kann der Bericht einmal erscheinen, wenn es
+    etwas Neues zu erledigen gibt, z.B. bei Einstellungsdateien.
   - Die vollständigen Protokolle liegen im Ordner
     ~/.cache/manjaro-update/ (die letzten 10 Läufe und zusätzlich der
     letzte Lauf jedes der letzten 10 Tage).
@@ -239,6 +239,13 @@ ORPHAN_MIN_BYTES=$((2 * 1024 * 1024 * 1024))
 PACLOG_START=""
 REBOOT_HINTED=0
 HOOKS_FAILED=0
+ABORTED=""
+DONE=0
+MAINT_NEW=0
+declare -a MAINT_NOW=()
+REBOOT_WHY=""
+declare -a FACTS=()
+declare -a ORPHANS=()
 SNAP_INSTALL=0
 SNAP_GRUB=0
 SNAP_SKIP=0
@@ -260,10 +267,10 @@ declare -A AUR_ORPHAN=()
 
 if [[ -t 1 ]]; then
     C_BLUE=$'\e[1;34m' C_GREEN=$'\e[1;32m' C_YELLOW=$'\e[1;33m' C_RED=$'\e[1;31m' C_OFF=$'\e[0m'
-    C_DIM=$'\e[2m' C_BG_OK=$'\e[1;97;45m' C_BG_FAIL=$'\e[1;97;41m'
+    C_DIM=$'\e[2m' C_BG_OK=$'\e[1;97;45m' C_BG_WARN=$'\e[1;30;48;5;208m' C_BG_FAIL=$'\e[1;97;41m'
 else
     C_BLUE="" C_GREEN="" C_YELLOW="" C_RED="" C_OFF=""
-    C_DIM="" C_BG_OK="" C_BG_FAIL=""
+    C_DIM="" C_BG_OK="" C_BG_WARN="" C_BG_FAIL=""
 fi
 # ===== Ausgabe und allgemeine Hilfsfunktionen =====
 
@@ -281,7 +288,7 @@ warn() { _out "$C_YELLOW" "[!]" "$*"; }
 err()  { _out "$C_RED" "[FEHLER]" "$*"; }
 die() {
     err "$*"
-    printf '%s\n' "$*" >>"$ERR_REPORT"
+    ABORTED=$*
     FAILED=1
     exit 1
 }
@@ -344,6 +351,26 @@ run_step() {
         grep -v '^[[:space:]]*$' "$LAST_OUT" | tail -n 60
     } >>"$ERR_REPORT"
     return 1
+}
+
+fact() {
+    FACTS+=("- Thema: $1"$'\n'"  Bedeutung: $2"$'\n'"  Was tun: $3")
+}
+
+# Name im Startmenü, leer bei Paketen ohne sichtbaren Eintrag
+app_name() {
+    local f
+    while IFS= read -r f; do
+        grep -qiE '^NoDisplay=true' "$f" 2>/dev/null && continue
+        sed -n 's/^Name=//p' "$f" 2>/dev/null | head -n 1
+        return
+    done < <(pacman -Qlq -- "$1" 2>/dev/null | grep -E '^/usr/share/applications/.+\.desktop$')
+}
+
+is_new() {
+    MAINT_NOW+=("$1")
+    grep -qxF -- "$1" "$LOG_DIR/gemeldet" 2>/dev/null && return 1
+    MAINT_NEW=1
 }
 
 pkg_field() {
@@ -504,7 +531,7 @@ phase_start() {
     ERR_REPORT=$(mktemp "$LOG_DIR/.report.XXXXXX")
 
     trap finish EXIT
-    trap 'echo; err "Vom Benutzer abgebrochen (Strg+C)."; FAILED=1; exit 130' INT TERM
+    trap 'echo; err "Das Update wurde abgebrochen."; ABORTED="Das Update wurde abgebrochen (z.B. mit Strg+C). Bitte das Skript erneut starten, damit das System vollständig aktualisiert wird."; FAILED=1; exit 130' INT TERM
 
     info "Manjaro Update-Skript $SCRIPT_VERSION gestartet: $(date '+%d.%m.%Y %H:%M')"
     if [[ -n ${MANJARO_UPDATE_FROM:-} ]]; then
@@ -789,7 +816,7 @@ resolve_blocker() {
     fi
 
     if pacman -Qqe -- "$pkg" >/dev/null 2>&1; then
-        DEP_HINTS+=("$pkg wurde aus den Manjaro-Paketquellen entfernt und blockiert das System-Update. Es wurde von Hand installiert und wird deshalb NICHT automatisch gelöscht. Bitte den Fehlerbericht in einen KI-Chat kopieren und fragen, ob $pkg entfernt werden kann.")
+        DEP_HINTS+=("$pkg wurde aus den Manjaro-Paketquellen entfernt und blockiert das System-Update. Es wurde von Hand installiert und wird deshalb NICHT automatisch gelöscht. Bitte den Update-Bericht in einen KI-Chat kopieren und fragen, ob $pkg entfernt werden kann.")
         return 1
     fi
 
@@ -820,7 +847,7 @@ resolve_blocker() {
 
     if ((${#needed[@]} == 0)) && [[ ${reqs[0]:-None} != None ]]; then
         if [[ -z $file ]]; then
-            DEP_HINTS+=("$pkg wurde aus den Manjaro-Paketquellen entfernt. Die neuen Versionen von ${reqs[*]} brauchen es nicht mehr, es liegt aber keine Sicherungskopie im Paket-Cache. Es wird deshalb NICHT automatisch gelöscht. Bitte den Fehlerbericht in einen KI-Chat kopieren.")
+            DEP_HINTS+=("$pkg wurde aus den Manjaro-Paketquellen entfernt. Die neuen Versionen von ${reqs[*]} brauchen es nicht mehr, es liegt aber keine Sicherungskopie im Paket-Cache. Es wird deshalb NICHT automatisch gelöscht. Bitte den Update-Bericht in einen KI-Chat kopieren.")
             return 1
         fi
         warn "$pkg wurde aus den Manjaro-Paketquellen entfernt - die neuen Versionen von ${reqs[*]} brauchen es nicht mehr."
@@ -833,7 +860,7 @@ resolve_blocker() {
 
     if ((${#needed[@]})) && aur_lookup "$pkg" && [[ -n ${AUR_VER[$pkg]:-} ]]; then
         if [[ -z $file ]]; then
-            DEP_HINTS+=("$pkg wurde von Manjaro ins AUR verschoben und wird noch gebraucht von: ${needed[*]}. Es liegt aber keine Sicherungskopie im Paket-Cache, deshalb wird es NICHT automatisch ausgetauscht. Bitte den Fehlerbericht in einen KI-Chat kopieren.")
+            DEP_HINTS+=("$pkg wurde von Manjaro ins AUR verschoben und wird noch gebraucht von: ${needed[*]}. Es liegt aber keine Sicherungskopie im Paket-Cache, deshalb wird es NICHT automatisch ausgetauscht. Bitte den Update-Bericht in einen KI-Chat kopieren.")
             return 1
         fi
         warn "$pkg wurde von Manjaro ins AUR verschoben und wird noch gebraucht von: ${needed[*]}."
@@ -844,7 +871,7 @@ resolve_blocker() {
         return 0
     fi
 
-    DEP_HINTS+=("$pkg wurde aus den Manjaro-Paketquellen entfernt, wird aber noch gebraucht von: ${needed[*]:-einem anderen Programm}. Es wird deshalb NICHT automatisch gelöscht. Bitte den Fehlerbericht in einen KI-Chat kopieren und fragen, ob diese Pakete noch gebraucht werden.")
+    DEP_HINTS+=("$pkg wurde aus den Manjaro-Paketquellen entfernt, wird aber noch gebraucht von: ${needed[*]:-einem anderen Programm}. Es wird deshalb NICHT automatisch gelöscht. Bitte den Update-Bericht in einen KI-Chat kopieren und fragen, ob diese Pakete noch gebraucht werden.")
     return 1
 }
 
@@ -930,7 +957,7 @@ check_hooks() {
     err "Ein wichtiger Schritt nach dem System-Update ist fehlgeschlagen - den Rechner NOCH NICHT neu starten!"
     SUMMARY+=("[FEHLER]  Nacharbeiten nach dem System-Update fehlgeschlagen: ${list:-Initramfs oder Kernel-Module}")
     SUMMARY+=("          Handlungsempfehlung: Den Rechner NOCH NICHT neu starten! Sonst startet er eventuell nicht mehr oder zeigt einen schwarzen Bildschirm.")
-    SUMMARY+=("          Erst den Fehlerbericht unten in einen KI-Chat kopieren und das Problem beheben.")
+    SUMMARY+=("          Erst den Update-Bericht unten in einen KI-Chat kopieren und das Problem beheben.")
     FAILED=1
     REBOOT_HINTED=1
     HOOKS_FAILED=1
@@ -1046,7 +1073,7 @@ reinstall_aur() {
         return 0
     fi
     SUMMARY+=("[FEHLER]  Neuinstallation aus dem AUR fehlgeschlagen: $list")
-    SUMMARY+=("          Handlungsempfehlung: Fehlerbericht unten in einen KI-Chat kopieren. Programme, die $list brauchen, funktionieren bis dahin eventuell nicht.")
+    SUMMARY+=("          Handlungsempfehlung: Update-Bericht unten in einen KI-Chat kopieren. Programme, die $list brauchen, funktionieren bis dahin eventuell nicht.")
     FAILED=1
     {
         echo
@@ -1251,14 +1278,20 @@ fix_snap() {
 phase_flatpak() {
     if command -v flatpak >/dev/null; then
         run_step "Flatpak-Programme" cmd_flatpak fix_flatpak
-        local eol
-        eol=$(awk 'tolower($0) ~ /end-of-life/ {
-                for (i = 1; i <= NF; i++) { f = $i; gsub(/[,:]$/, "", f)
-                    if (f ~ /^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)+$/ && f ~ /[A-Za-z]/ && f !~ /\.Locale$/) { print f; break } } }' "$LAST_OUT" |
-            sort -u | paste -sd ',' | sed 's/,/, /g')
+        local eol apps
+        eol=$(LC_ALL=C flatpak list --runtime --columns=application,branch,options 2>/dev/null | awk -F'\t' '$3 ~ /(^|,)eol=/ {print $1 "|" $2}')
         if [[ -n $eol ]]; then
-            SUMMARY+=("[!]       Flatpak: keine Sicherheitsupdates mehr für: $eol")
-            SUMMARY+=("          Betroffene Apps anzeigen: flatpak list --app --columns=application,runtime")
+            apps=$(LC_ALL=C flatpak list --app --columns=name,runtime 2>/dev/null |
+                awk -F'\t' 'NR == FNR {old[$0] = 1; next} {split($2, r, "/"); if ((r[1] "|" r[3]) in old) print $1}' <(echo "$eol") - | sort -u | paste -sd ',' | sed 's/,/, /g')
+            if [[ -n $apps ]]; then
+                SUMMARY+=("[!]       Diese Flatpak-Programme nutzen eine veraltete Grundlage ohne Sicherheitsupdates: $apps")
+                SUMMARY+=("          Handlungsempfehlung: Nichts tun. Der Hersteller muss das Programm umstellen, das Update kommt dann automatisch.")
+                fact "Programme mit veralteter technischer Grundlage: $apps" \
+                    "Die Programme laufen weiter. Ein Baustein, auf dem sie aufbauen, bekommt aber keine Sicherheitsupdates mehr." \
+                    "Nichts. Nur der Hersteller kann das ändern. Das Update kommt dann automatisch."
+            else
+                SUMMARY+=("[--]      Flatpak: veraltete Bausteine vorhanden, aber kein Programm nutzt sie direkt als Grundlage")
+            fi
         fi
     else
         SUMMARY+=("[--]      Flatpak (ist nicht installiert)")
@@ -1300,11 +1333,11 @@ orphan_report() {
         cat <<EOF
 Die folgenden Pakete wurden nur als Abhängigkeit installiert und werden laut pacman von keinem installierten Paket mehr gebraucht, auch nicht optional. Zusammen belegen sie $(human_size "$1"). Ich möchte diesen Ballast loswerden, aber nichts löschen, was ich noch brauche. Manche Pakete nutze ich vielleicht direkt oder über Programme, die pacman nicht kennt (z.B. Entwicklungsumgebungen oder eigene Skripte). Bauwerkzeuge installiert yay beim nächsten Bau eines AUR-Pakets von selbst wieder.
 
-Bitte hilf mir so:
-1. Teile die Pakete in zwei Listen ein: "kann entfernt werden" und "verwaist, aber besser behalten", jeweils mit einer kurzen Begründung.
-2. Frag mich bei Paketen, die ich direkt benutzen könnte (vor allem Gruppe "bringt Befehle mit"), zuerst, ob ich sie nutze, bevor du sie zum Entfernen vorschlägst.
-3. Gib mir danach einen einzigen Befehl zum Entfernen der Pakete aus der ersten Liste: sudo pacman -R paket1 paket2 ... (ohne -s, damit nichts unbemerkt mitentfernt wird).
-4. Gib mir zusätzlich den Befehl, mit dem ich alle entfernten Pakete wieder installieren kann: sudo pacman -S --asdeps paket1 paket2 ...
+Beachte bei diesem Teil:
+- Teile die Pakete in "kann weg" und "besser behalten" ein, jeweils mit einer kurzen Begründung.
+- Frag mich zuerst, ob ich Pakete der Gruppe "bringt Befehle mit" selbst nutze.
+- Gib mir danach einen einzigen Befehl zum Entfernen: sudo pacman -R paket1 paket2 ... (ohne -s, damit nichts unbemerkt mitentfernt wird).
+- Gib mir zusätzlich den Befehl, mit dem ich alles zurückholen kann: sudo pacman -S --asdeps paket1 paket2 ...
 
 Paket | Gruppe | Größe | Beschreibung
 EOF
@@ -1319,19 +1352,29 @@ check_packages() {
     local -a orphans=() foreign=() gone=() stale=()
 
     mapfile -t orphans < <(pacman -Qdtq 2>/dev/null)
+    ORPHANS=("${orphans[@]}")
     if ((${#orphans[@]})); then
         local info total
         info=$(orphan_info "${orphans[@]}")
         total=$(awk -F'|' '{s += $3} END {print s + 0}' <<<"$info")
-        SUMMARY+=("[!]       ${#orphans[@]} Pakete werden von keinem Programm mehr gebraucht (zusammen $(human_size "$total")):")
-        while IFS= read -r line; do
-            SUMMARY+=("          $line")
-        done < <(fmt -w 70 <<<"${orphans[*]}")
         if ((total >= ORPHAN_MIN_BYTES)); then
-            SUMMARY+=("          Handlungsempfehlung: Den WARTUNGS-BERICHT unten in einen KI-Chat kopieren. Die KI hilft zu entscheiden, was weg kann und was du besser behältst.")
             orphan_report "$total" <<<"$info"
+        fi
+        fact "${#orphans[@]} alte Hilfspakete belegen zusammen $(human_size "$total")" \
+            "Kein installiertes Paket braucht sie noch. Sie stören nicht und machen den Rechner nicht langsamer." \
+            "Nichts. Aufräumen ist freiwillig und bringt nur etwas Speicherplatz."
+        if ((total >= ORPHAN_MIN_BYTES)) && ! is_new "orphans"; then
+            SUMMARY+=("[!]       ${#orphans[@]} Pakete werden von keinem Programm mehr gebraucht (zusammen $(human_size "$total"), schon gemeldet)")
         else
-            SUMMARY+=("          Handlungsempfehlung: Liste prüfen. Was du nicht selbst nutzt, kannst du entfernen mit: sudo pacman -R paketname")
+            SUMMARY+=("[!]       ${#orphans[@]} Pakete werden von keinem Programm mehr gebraucht (zusammen $(human_size "$total")):")
+            while IFS= read -r line; do
+                SUMMARY+=("          $line")
+            done < <(fmt -w 70 <<<"${orphans[*]}")
+            if ((total >= ORPHAN_MIN_BYTES)); then
+                SUMMARY+=("          Handlungsempfehlung: Den UPDATE-BERICHT unten in einen KI-Chat kopieren. Die KI hilft zu entscheiden, was weg kann und was du besser behältst.")
+            else
+                SUMMARY+=("          Handlungsempfehlung: Liste prüfen. Was du nicht selbst nutzt, kannst du entfernen mit: sudo pacman -R paketname")
+            fi
         fi
     fi
 
@@ -1374,9 +1417,24 @@ check_packages() {
         SUMMARY+=("[!]       Bekommen keine Updates mehr (weder in Manjaro noch im AUR): ${gone[*]}")
         SUMMARY+=("          Handlungsempfehlung: Prüfen, ob du diese Programme noch brauchst. Nicht mehr benötigte entfernen mit: sudo pacman -R paketname")
         SUMMARY+=("          Was danach von nichts mehr gebraucht wird, erscheint beim nächsten Lauf in der Liste der nicht mehr gebrauchten Pakete.")
+        local name
+        local -a apps=() parts=()
+        for p in "${gone[@]}"; do
+            name=$(app_name "$p")
+            if [[ -n $name ]]; then apps+=("$name (Paket $p)"); else parts+=("$p"); fi
+        done
+        ((${#apps[@]})) && fact "Programme aus dem Startmenü, die keine Updates mehr bekommen: $(printf '%s\n' "${apps[@]}" | paste -sd ',' | sed 's/,/, /g')" \
+            "Sie funktionieren weiter. Neue Fehler und Sicherheitslücken darin werden aber nicht mehr behoben." \
+            "Keine Eile. Wer möchte, klärt bei Gelegenheit, ob er sie noch braucht."
+        ((${#parts[@]})) && fact "Hilfsbausteine im Hintergrund, die keine Updates mehr bekommen: ${parts[*]}" \
+            "Das sind keine Programme, die man selbst öffnet. Neue Fehler und Sicherheitslücken darin werden nicht mehr behoben." \
+            "Keine Eile. Auf Nachfrage kann man klären, ob sie noch gebraucht werden."
         SUMMARY+=("          Programme, die du weiter nutzt, beim Hersteller auf eine aktuelle Version prüfen.")
     fi
     if ((${#stale[@]})); then
+        fact "Programme, um die sich gerade niemand kümmert: ${stale[*]}" \
+            "Sie funktionieren weiter, bekommen aber verspätet oder gar keine Updates." \
+            "Keine Eile. Bei Gelegenheit kann man nach einer Alternative suchen."
         SUMMARY+=("[!]       Im AUR nicht mehr gepflegt:")
         for p in "${stale[@]}"; do
             SUMMARY+=("          $p")
@@ -1386,20 +1444,25 @@ check_packages() {
 }
 
 audit_packages() {
-    local repo_ok=$1 output line rc invalid=0
-    local -a findings=()
+    local repo_ok=$1 output line rc invalid=0 fixes unused todo
+    local -a findings=() details=() names=()
+    local -i fixed=0
     if ! command -v arch-audit >/dev/null; then
         SUMMARY+=("[--]      Sicherheitsprüfung (arch-audit ist nicht installiert)")
         return 0
     fi
 
     info "Prüfe installierte Pakete auf bekannte Sicherheitslücken (arch-audit) ..."
-    if output=$(LC_ALL=C timeout 30s arch-audit --color never --format '%n|%s' 2>/dev/null); then
+    if output=$(LC_ALL=C timeout 30s arch-audit --color never --format '%n|%s|%t|%v' 2>/dev/null); then
         while IFS= read -r line; do
             [[ -z $line ]] && continue
-            if [[ $line =~ ^([a-zA-Z0-9@._+-]+)\|(Critical|High|Medium|Low|Unknown)\ risk$ ]]; then
+            if [[ $line =~ ^([a-zA-Z0-9@._+-]+)\|(Critical|High|Medium|Low|Unknown)\ risk\|([^|]*)\|(.*)$ ]]; then
                 case ${BASH_REMATCH[2]} in
-                    Critical|High) findings+=("${BASH_REMATCH[1]} (${BASH_REMATCH[2]})") ;;
+                    Critical|High)
+                        findings+=("${BASH_REMATCH[1]} (${BASH_REMATCH[2]})")
+                        details+=("${BASH_REMATCH[1]} (${BASH_REMATCH[2]}, ${BASH_REMATCH[3]}, Korrektur: ${BASH_REMATCH[4]:-noch keine bekannt})")
+                        names+=("${BASH_REMATCH[1]}")
+                        [[ -n ${BASH_REMATCH[4]} ]] && fixed+=1 ;;
                 esac
             else
                 invalid=1
@@ -1419,6 +1482,14 @@ audit_packages() {
         return 0
     fi
 
+    fixes="Für $fixed davon nennt Arch Linux eine korrigierte Version."
+    ((fixed)) || fixes="Für keine davon nennt Arch Linux bisher eine korrigierte Version."
+    unused=$(comm -12 <(printf '%s\n' "${names[@]}" | sort -u) <(printf '%s\n' "${ORPHANS[@]}" | sort -u) | paste -sd ' ')
+    todo="Nichts. Weiter regelmäßig aktualisieren, dann kommt die Korrektur automatisch."
+    ((repo_ok)) || todo="Zuerst das gescheiterte System-Update beheben. Danach kommen verfügbare Korrekturen automatisch."
+    [[ -n $unused ]] && todo+=" Davon braucht kein installiertes Paket mehr: $unused. Auf Nachfrage kann man klären, ob es weg kann."
+    fact "Bekannte Sicherheitslücken in ${#findings[@]} installierten Paketen: $(printf '%s; ' "${details[@]}")" \
+        "Das heißt nicht, dass der Rechner angegriffen wurde. $fixes" "$todo"
     SUMMARY+=("[!]       Sicherheitsprüfung: hohe oder kritische Befunde in den Arch-Linux-Daten")
     for line in "${findings[@]}"; do
         SUMMARY+=("          $line")
@@ -1428,7 +1499,7 @@ audit_packages() {
         SUMMARY+=("          Manjaro testet die Korrektur möglicherweise noch, oder die Entwickler arbeiten noch daran.")
         SUMMARY+=("          Nutze die genannten Programme bis dahin nur, wenn du sie brauchst.")
     else
-        SUMMARY+=("          Handlungsempfehlung: Behebe zuerst das fehlgeschlagene System-Update (siehe Fehlerbericht unten).")
+        SUMMARY+=("          Handlungsempfehlung: Behebe zuerst das fehlgeschlagene System-Update (siehe Update-Bericht unten).")
         SUMMARY+=("          Starte das Update-Skript danach erneut, damit verfügbare Sicherheitsupdates installiert werden.")
     fi
 }
@@ -1527,13 +1598,14 @@ check_kernel_eol() {
         warn "Dein Kernel $running_name ist end-of-life. Der neue Kernel $target ist schon installiert, läuft aber noch nicht."
         SUMMARY+=("[!]       Kernel $running_name ist end-of-life - der neue Kernel $target ist schon installiert")
         SUMMARY+=("          Handlungsempfehlung: Starte den Rechner neu, dann läuft automatisch $target.")
+        REBOOT_WHY="der neue Kernel $target ist installiert, läuft aber noch nicht"
         REBOOT_HINTED=1
         return 0
     fi
 
     if ((REPO_OK == 0)); then
         warn "Dein Kernel $running_name ist end-of-life, aber das System-Update ist fehlgeschlagen."
-        warn "Behebe zuerst den Update-Fehler (Fehlerbericht unten) - der Kernel-Wechsel kommt danach."
+        warn "Behebe zuerst den Update-Fehler (Update-Bericht unten) - der Kernel-Wechsel kommt danach."
         SUMMARY+=("[!]       Kernel $running_name ist end-of-life (keine Sicherheitsupdates mehr)")
         SUMMARY+=("          Handlungsempfehlung: Erst den Update-Fehler beheben, dann installieren mit: sudo mhwd-kernel -i $target")
         return 0
@@ -1558,6 +1630,7 @@ check_kernel_eol() {
     if pacman -Q -- "$target" >/dev/null 2>&1; then
         ok "Kernel $target installiert - er wird beim nächsten Start verwendet."
         SUMMARY+=("[OK]      Neuer Kernel installiert: $target - aktiv nach dem nächsten Neustart (Notfallschritte stehen in deinem Foto)")
+        REBOOT_WHY="der neue Kernel $target wurde installiert"
         REBOOT_HINTED=1
         return 0
     fi
@@ -1575,7 +1648,7 @@ check_kernel_eol() {
 }
 
 pacnew_diff() {
-    local f=$1 active=${1%.pacnew} d
+    local f=$1 active=${1%.pacnew} d pkg
     case $active in
         /etc/passwd|/etc/shadow|/etc/group|/etc/gshadow)
             echo "Benutzerkonten-Datei: Inhalt aus Datenschutzgründen nicht angezeigt. Niemals durch die neue Fassung ersetzen."
@@ -1586,9 +1659,17 @@ pacnew_diff() {
     elif ! sudo test -f "$active"; then
         echo "Die aktive Datei $active existiert nicht."
     else
-        d=$(LC_ALL=C sudo diff -u -- "$active" "$f" | tail -n +3)
-        head -n 40 <<<"$d"
-        (($(wc -l <<<"$d") > 40)) && echo "... (gekürzt, nur die ersten 40 Zeilen)"
+        pkg=$(pacman -Qqo -- "$active" 2>/dev/null | head -n 1)
+        [[ -n $pkg ]] && echo "Gehört zu: $pkg ($(pkg_field -Qi "$pkg" Description))"
+        echo "Neue Fassung vom: $(sudo stat -c %y -- "$f" 2>/dev/null | cut -c1-10)"
+        d=$(LC_ALL=C diff -U3 <(sudo cat -- "$active" | sed -E '/^[[:space:]]*(#|$)/d') <(sudo cat -- "$f" | sed -E '/^[[:space:]]*(#|$)/d') | tail -n +3 |
+            sed -E 's/((pass(word|wd|phrase)?|secret|token|psk|api_?key)[a-z_-]*["'\'']?[[:space:]]*[:=][[:space:]]*).+/\1<entfernt>/I')
+        if [[ -z $d ]]; then
+            echo "Nur Kommentare oder Leerzeilen unterscheiden sich. Die neue Fassung bringt keine geänderte Einstellung."
+            return
+        fi
+        head -n 150 <<<"$d"
+        (($(wc -l <<<"$d") > 150)) && echo "... (gekürzt, nur die ersten 150 Zeilen)"
     fi
 }
 
@@ -1605,26 +1686,40 @@ check_pacnew() {
     done
     ((${#others[@]})) || return 0
 
-    SUMMARY+=("[!]       ${#others[@]} Einstellungsdateien haben eine neue Fassung (.pacnew/.pacsave):")
+    local new=0
+    fact "Für ${#others[@]} Einstellungsdateien gibt es eine neue oder gesicherte Fassung" \
+        "Die bisherigen Einstellungen sind weiter aktiv und wurden nicht verändert." \
+        "Nichts, solange alles funktioniert. Die neuen Fassungen nicht einfach übernehmen, sonst können eigene Einstellungen verloren gehen."
     for f in "${others[@]}"; do
-        SUMMARY+=("          $f")
+        is_new "pacnew $(sudo stat -c %Y -- "$f" 2>/dev/null) $f" && new=1
     done
-    SUMMARY+=("          Handlungsempfehlung: Den WARTUNGS-BERICHT unten in einen KI-Chat kopieren. Vorher unbedingt die Datenschutz-Warnung beachten.")
+    if ((new)); then
+        SUMMARY+=("[!]       ${#others[@]} Einstellungsdateien haben eine neue Fassung (.pacnew/.pacsave):")
+        for f in "${others[@]}"; do
+            SUMMARY+=("          $f")
+        done
+        SUMMARY+=("          Handlungsempfehlung: Den UPDATE-BERICHT unten in einen KI-Chat kopieren. Vorher unbedingt die Datenschutz-Warnung beachten.")
+    else
+        SUMMARY+=("[!]       ${#others[@]} Einstellungsdateien haben eine neue Fassung (.pacnew/.pacsave, schon gemeldet)")
+    fi
 
     PACNEW_REPORT=$(mktemp "$LOG_DIR/.pacnew.XXXXXX")
     {
         echo
         echo "=== Teil: Einstellungsdateien (.pacnew/.pacsave) ==="
         cat <<'EOF'
-Beim Aktualisieren hat der Paketmanager pacman neue Fassungen von Einstellungsdateien mitgebracht. Weil meine bisherigen Dateien verändert wurden (von mir oder von einem Programm), hat pacman sie nicht überschrieben. Die neuen Fassungen liegen daneben als .pacnew-Dateien. .pacsave-Dateien sind gesicherte Einstellungen von Paketen, die entfernt wurden. Unten stehen für jede .pacnew-Datei die Unterschiede zwischen meiner aktiven Fassung und der neuen Fassung (Format "diff -u": Zeilen mit "-" stehen nur in meiner Datei, Zeilen mit "+" nur in der neuen Fassung).
+Dieser Teil ist nur zum Nachschlagen, falls ich danach frage. Erwähne in deiner ersten Antwort keine einzelnen Dateien daraus.
 
-Bitte hilf mir so:
-1. Erkläre für jede Datei in einfachen Worten, was sich geändert hat.
-2. Sag mir für jede Datei klar, ob ich etwas tun muss oder ob ich die .pacnew- bzw. .pacsave-Datei einfach löschen kann.
-3. Falls ich etwas tun muss: Gib mir die Befehle einzeln zum Kopieren ins Terminal, ohne Kommentarzeichen (#), und erkläre kurz, was jeder Befehl macht. Lege vor jeder Änderung eine Sicherungskopie der alten Datei an.
-4. Achte darauf, dass meine eigenen Einstellungen erhalten bleiben. Ersetze eine Datei nur dann komplett durch die neue Fassung, wenn dabei nichts Wichtiges verloren geht.
-5. Warne mich deutlich vor Schritten, die riskant sind oder verhindern können, dass mein Rechner startet.
-6. Die Dateien /etc/passwd, /etc/shadow, /etc/group und /etc/gshadow enthalten meine Benutzerkonten. Sie dürfen niemals durch die neue Fassung ersetzt werden.
+Der Paketmanager pacman hat neue Fassungen von Einstellungsdateien mitgebracht (.pacnew). Weil meine bisherigen Dateien verändert wurden, hat er sie nicht überschrieben. Aktiv sind weiter meine bisherigen Dateien. .pacsave-Dateien sind gesicherte Einstellungen von entfernten Paketen.
+
+So liest du die Unterschiede: Zeilen mit "-" stehen nur in meiner aktiven Datei, Zeilen mit "+" nur in der neuen Fassung. Kommentare und Leerzeilen sind weggelassen. Steht kein "gekürzt" dabei, sind alle nicht gezeigten Einstellungen gleich.
+
+Wenn ich danach frage:
+- Erkläre zuerst ohne Fachwörter, wofür die Datei da ist und was sich für mich ändern würde.
+- Sag klar, ob ich meine Einstellungen behalten soll. Im Zweifel bleiben sie, wie sie sind.
+- Meine eigenen Einstellungen müssen erhalten bleiben. Lass mich vor jeder Änderung eine Sicherungskopie anlegen.
+- Warne mich deutlich, wenn ein Schritt verhindern kann, dass mein Rechner startet.
+- /etc/passwd, /etc/shadow, /etc/group und /etc/gshadow enthalten meine Benutzerkonten. Sie dürfen niemals durch die neue Fassung ersetzt werden.
 EOF
         echo
         echo "Betroffene Dateien:"
@@ -1720,6 +1815,7 @@ check_reboot() {
     fi
     ((${#reasons[@]})) || return 0
     list=$(printf '%s, ' "${reasons[@]}")
+    REBOOT_WHY="aktualisiert wurden: ${list%, }"
     SUMMARY+=("[!]       Bitte den Rechner neu starten - aktualisiert wurden: ${list%, }")
     SUMMARY+=("          Handlungsempfehlung: Bis zum Neustart können z.B. USB-Geräte, WLAN oder Grafikprogramme Probleme machen.")
 }
@@ -1779,6 +1875,7 @@ system_info() {
     echo "pacman:   $(pacman -V 2>/dev/null | grep -oE 'Pacman v[0-9.]+' | head -n 1)"
     command -v yay >/dev/null && echo "yay:      $(yay --version 2>/dev/null | head -n 1)"
     command -v flatpak >/dev/null && echo "flatpak:  $(flatpak --version 2>/dev/null)"
+    command -v snap >/dev/null && echo "snap:     $(pacman -Q snapd 2>/dev/null || echo "Version unbekannt")"
     echo "Datum:    $(date '+%Y-%m-%d %H:%M')"
 }
 
@@ -1827,33 +1924,98 @@ explain_error() {
     return 0
 }
 
+result_kind() {
+    if ((DONE == 0 || REPO_OK == 0 || HOOKS_FAILED)); then
+        echo fehlgeschlagen
+    elif ((FAILED)); then
+        echo fehler
+    else
+        echo erfolgreich
+    fi
+}
+
+report_facts() {
+    local line urgent=0 disk
+    case $(result_kind) in
+        erfolgreich) echo "Ergebnis: ERFOLGREICH. Alle Updates wurden ohne Fehler installiert." ;;
+        fehler) echo "Ergebnis: MIT FEHLERN. Das System selbst ist aktuell, aber etwas anderes hat nicht geklappt." ;;
+        *) echo "Ergebnis: FEHLGESCHLAGEN. Das Update ist nicht vollständig oder ein wichtiger Schritt danach ist gescheitert." ;;
+    esac
+    if ((HOOKS_FAILED)); then
+        echo "Neustart: NEIN, noch nicht neu starten. Erst muss der Fehler behoben sein, sonst startet der Rechner eventuell nicht mehr."
+    elif ((DONE == 0)); then
+        echo "Neustart: nicht geprüft, weil das Skript vorher abgebrochen wurde."
+    elif ((REPO_OK == 0)); then
+        echo "Neustart: noch nicht. Erst den Fehler beim System-Update klären."
+    elif [[ -n $REBOOT_WHY ]]; then
+        echo "Neustart: empfohlen, Grund: $REBOOT_WHY."
+    else
+        echo "Neustart: nicht nötig. Es wartet kein neuer Kernel."
+    fi
+    disk=$(df -h --output=avail,size / 2>/dev/null | awk 'NR == 2 {print $1 " von " $2}')
+    echo "Freier Speicherplatz: ${disk:-unbekannt}"
+    echo
+    echo "JETZT KÜMMERN:"
+    for line in "${SUMMARY[@]}"; do
+        [[ $line == "[FEHLER]"* ]] && { echo "- ${line#"[FEHLER]  "}"; urgent=1; }
+    done
+    [[ -n $ABORTED ]] && { echo "- $ABORTED"; urgent=1; }
+    ((urgent)) || { ((FAILED)) && echo "- siehe Fehlerdetails" || echo "- nichts"; }
+    echo
+    echo "HAT ZEIT (kein Grund zur Sorge):"
+    if ((${#FACTS[@]})); then printf '%s\n' "${FACTS[@]}"; else echo "- nichts"; fi
+}
+
 ai_report() {
-    local line
     cat <<'EOF'
-Hallo! Ich bin kein Linux-Experte und brauche Hilfe bei einem Fehler beim Aktualisieren meines Manjaro-Linux-Rechners.
+Hallo! Mein Manjaro-Rechner wurde gerade mit einem Update-Skript aktualisiert. Ich habe keine Linux-Kenntnisse. Bitte übersetze mir das Ergebnis in einfache, ehrliche und ruhige Worte.
 
-Das Update lief über ein Skript, das nacheinander die System-Pakete (pacman), die AUR-Pakete (yay) und die Flatpak-Programme aktualisiert. Typische Probleme (gesperrte Paketdatenbank, Signatur-Schlüssel, Spiegelserver, Speicherplatz) versucht es selbst zu beheben. Die Fehler unten konnte es nicht selbst lösen. Die Ausgaben der Paketprogramme sind absichtlich auf Englisch.
+Das Skript hat alles schon geprüft und bewertet. Die Bewertung steht unter "Feste Tatsachen". Übernimm sie. Mach nichts dringender und nichts harmloser, als es dort steht.
 
-Bitte hilf mir so:
-1. Erkläre in einfachen Worten, was die Ursache ist und ob mein System dadurch gefährdet ist.
-2. Sag mir klar, ob ich etwas tun muss oder ob ich einfach abwarten kann (z.B. bis Manjaro ein Paket aktualisiert).
-3. Falls ich etwas tun muss: Gib mir die Befehle einzeln zum Kopieren ins Terminal, ohne Kommentarzeichen (#), und erkläre kurz, was jeder Befehl macht.
-4. Warne mich deutlich vor Schritten, die riskant sind oder Daten löschen können.
-5. Beachte: Manjaro bekommt Pakete später als Arch Linux und das AUR. Empfiehl keine Teil-Updates (z.B. "pacman -Sy paketname"), außer es ist wirklich nötig.
+SO SCHREIBST DU
+- Schreib kurze Sätze, wie für jemanden, der nur im Internet surft und E-Mails liest.
+- Nenne in der ersten Antwort keine Dateinamen, Ordner, technischen Paketnamen, Abkürzungen oder Fachwörter. Namen von Programmen, die ich selbst öffne, sind erlaubt.
+- Sag immer zuerst, was etwas für mich bedeutet. Dann sag, ob ich etwas tun muss.
+- Verunsichere mich nicht mit Dingen, um die ich mich nicht kümmern muss.
 
-=== Systeminformationen ===
+NICHT RATEN
+- Sag nur, was im Bericht steht oder was du sicher weißt. Erfinde keine Gründe und keine Folgen.
+- Fehlt dir etwas, sag offen: "Das steht nicht im Bericht." Frag mich dann oder gib mir einen Befehl, der nur etwas anzeigt.
+
+DEINE ERSTE ANTWORT (höchstens 200 Wörter, genau diese Überschriften)
+1. "Wie geht es meinem Rechner?" - ein bis zwei Sätze, passend zum Ergebnis.
+2. "Muss ich neu starten?" - ja oder nein, mit dem Grund aus dem Bericht.
+3. "Was muss ich jetzt tun?" - nur das, was unter JETZT KÜMMERN steht. Steht dort "nichts", schreib: "Nichts. Du kannst deinen Rechner ganz normal benutzen." Steht dort etwas, nenne das Wichtigste und nur den ersten Schritt.
+4. "Gut zu wissen" - zu jedem Thema unter HAT ZEIT ein bis zwei einfache Sätze: was es ist und dass ich mich nicht darum kümmern muss. Steht dort "Programme aus dem Startmenü", nenne sie beim Namen. Keine Befehle, keine Aufgaben. Gibt es keine Themen, lass diesen Punkt weg.
+5. Ohne Überschrift, wörtlich als letzter Satz: "Du kannst jederzeit nachfragen, wenn dich ein Thema interessiert."
+
+BEISPIEL
+Schlecht: "/etc/default/grub.pacnew enthält Boot-Parameter, die neuen Vorgaben würden sie verlieren. Bitte prüfen."
+Gut: "Für einige Programme gibt es Vorschläge für neue Einstellungen. Deine bisherigen Einstellungen funktionieren weiter. Du musst nichts tun."
+
+WENN ICH NACHFRAGE ODER WIR EINEN FEHLER BEHEBEN
+- Immer nur ein Schritt pro Antwort. Warte dann auf meine Rückmeldung.
+- Sag vor jedem Befehl in einem einfachen Satz, was er macht und ob er etwas verändert.
+- Gib Befehle einzeln zum Kopieren an, ohne Kommentarzeichen (#). Sag mir, wie ich das Terminal öffne und was ich dir danach zurückschicken soll.
+- Verändert ein Befehl etwas, sag mir vorher, wie ich es rückgängig mache. Warne mich deutlich vor Risiken.
+- Empfiehl keine Teil-Updates wie "pacman -Sy paketname". Manjaro bekommt Pakete später als Arch Linux.
+
+=== Feste Tatsachen (vom Skript geprüft) ===
 EOF
+    report_facts
+    echo
+    echo "=== Technische Einzelheiten (nur für dich, nicht vorlesen) ==="
     system_info
     if ((${#SUMMARY[@]})); then
         echo
-        echo "=== Ergebnis der Update-Schritte ==="
-        for line in "${SUMMARY[@]}"; do
-            echo "$line"
-        done
+        echo "Zusammenfassung des Skripts. [OK] = geklappt, [!] = Hinweis, [FEHLER] = Fehler, [--] = übersprungen. Steht ein wichtiger [!]-Hinweis nicht unter HAT ZEIT, nenne ihn unter \"Gut zu wissen\" mit seiner Handlungsempfehlung in einfachen Worten:"
+        printf '%s\n' "${SUMMARY[@]}"
     fi
-    echo
-    echo "=== Fehlerdetails ==="
-    [[ -s $ERR_REPORT ]] && cat "$ERR_REPORT"
+    if [[ -s $ERR_REPORT ]]; then
+        echo
+        echo "=== Fehlerdetails ==="
+        cat "$ERR_REPORT"
+    fi
 }
 
 banner() {
@@ -1874,8 +2036,11 @@ offer_copy() {
         x11)     command -v xclip >/dev/null && clip=(xclip -selection clipboard) ;;
         wayland) command -v wl-copy >/dev/null && clip=(wl-copy) ;;
     esac
-    ((${#clip[@]})) || return 0
     echo
+    if ((${#clip[@]} == 0)); then
+        info "Den $name oben mit der Maus markieren und mit Strg+Umschalt+C kopieren."
+        return 0
+    fi
     read -r -p "$name in die Zwischenablage kopieren? [J/n] " ans || return 0
     [[ -z $ans || $ans =~ ^([JjYy]|[Jj][Aa])$ ]] || return 0
     if printf '%s\n' "$text" | setsid "${clip[@]}" >/dev/null 2>&1; then
@@ -1886,7 +2051,7 @@ offer_copy() {
 }
 
 finish() {
-    local rc=$? line color="" hints=0 report="" err_text=""
+    local rc=$? line color="" hints=0 show=0 base report=""
     stop_keepalive
     [[ -n $LOG_FILE ]] && printf 'Gesamtdauer: %d s\n' "$SECONDS" >>"$LOG_FILE"
     echo
@@ -1904,46 +2069,41 @@ finish() {
         done
         echo
     fi
-    if [[ -s $PACNEW_REPORT || -s $ORPHAN_REPORT ]]; then
-        [[ -s $PACNEW_REPORT ]] && printf '%s\n' "${C_RED}ACHTUNG DATENSCHUTZ: Der folgende Text enthält Inhalte deiner Einstellungsdateien. Bitte vor dem Absenden vollständig durchlesen und alles löschen, was wie ein Passwort, ein Schlüssel oder ein privater Name aussieht.${C_OFF}"
-        printf '%s\n' "${C_YELLOW}===== WARTUNGS-BERICHT ANFANG - alles bis zur ENDE-Zeile markieren, kopieren und in einen KI-Chat einfügen =====${C_OFF}"
-        report=$( {
-            echo "Hallo! Ich bin kein Linux-Experte und brauche Hilfe bei der Wartung meines Manjaro-Linux-Rechners. Bitte bearbeite die folgenden Teile nacheinander und warte nach jedem Teil auf meine Antwort."
-            echo
-            echo "=== Systeminformationen ==="
-            system_info
-            [[ -s $PACNEW_REPORT ]] && cat "$PACNEW_REPORT"
-            [[ -s $ORPHAN_REPORT ]] && cat "$ORPHAN_REPORT"
-        } | anonymize )
-        printf '%s\n' "$report"
-        printf '%s\n' "${C_YELLOW}===== WARTUNGS-BERICHT ENDE =====${C_OFF}"
-        echo
-    fi
-    rm -f -- ${PACNEW_REPORT:+"$PACNEW_REPORT"} ${ORPHAN_REPORT:+"$ORPHAN_REPORT"}
     if ((FAILED || rc != 0)); then
-        printf '%s\n' "${C_RED}===== FEHLERBERICHT ANFANG - alles bis zur ENDE-Zeile markieren, kopieren und in einen KI-Chat einfügen =====${C_OFF}"
-        err_text=$(ai_report | anonymize)
-        printf '%s\n' "$err_text" | tee -a "${LOG_FILE:-/dev/null}"
-        printf '%s\n' "${C_RED}===== FEHLERBERICHT ENDE =====${C_OFF}"
-        echo
-        warn "Kopieren: Text mit der Maus markieren, dann Strg+Umschalt+C."
-        warn "Datenschutz: Persönlicher Ordnerpfad, Benutzername, Rechnername und Geräte-Kennungen wurden im Bericht ersetzt. Bitte trotzdem kurz durchlesen."
-        [[ -n $LOG_FILE ]] && warn "Vollständiges Protokoll: $LOG_FILE"
-        echo
-        banner "$C_BG_FAIL" "UPDATE MIT FEHLERN BEENDET - siehe FEHLERBERICHT oben"
-    else
-        echo "    Protokoll: $LOG_FILE"
-        echo
-        banner "$C_BG_OK" "UPDATE ERFOLGREICH ABGESCHLOSSEN"
-        ((hints)) && printf '%s%s%s\n' "$C_YELLOW" "  Bitte die gelben Hinweise mit [!] in der Zusammenfassung beachten." "$C_OFF"
+        FAILED=1
+        [[ -n $ABORTED && ! -s $ERR_REPORT ]] || show=1
+    elif ((MAINT_NEW)); then
+        show=1
     fi
-    rm -f "$LAST_OUT" "$ERR_REPORT"
+    if ((show)); then
+        base=$(ai_report | anonymize)
+        ((FAILED)) && [[ -n $LOG_FILE ]] && printf '%s\n' "$base" >>"$LOG_FILE"
+        report=$base
+        [[ -s $PACNEW_REPORT ]] && report+=$'\n'$(anonymize <"$PACNEW_REPORT")
+        [[ -s $ORPHAN_REPORT ]] && report+=$'\n'$(anonymize <"$ORPHAN_REPORT")
+        [[ -s $PACNEW_REPORT ]] && printf '%s\n' "${C_RED}ACHTUNG DATENSCHUTZ: Der folgende Text enthält Inhalte deiner Einstellungsdateien. Bitte vor dem Absenden vollständig durchlesen und alles löschen, was wie ein Passwort, ein Schlüssel oder ein privater Name aussieht.${C_OFF}"
+        printf '%s\n' "${C_YELLOW}===== UPDATE-BERICHT ANFANG =====${C_OFF}" "$report" "${C_YELLOW}===== UPDATE-BERICHT ENDE =====${C_OFF}"
+        echo
+        warn "Datenschutz: Persönlicher Ordnerpfad, Benutzername, Rechnername und Geräte-Kennungen wurden im Bericht ersetzt. Bitte trotzdem kurz durchlesen."
+    fi
+    ((DONE)) && printf '%s\n' "${MAINT_NOW[@]}" >"$LOG_DIR/gemeldet"
+    rm -f -- ${PACNEW_REPORT:+"$PACNEW_REPORT"} ${ORPHAN_REPORT:+"$ORPHAN_REPORT"} ${LAST_OUT:+"$LAST_OUT"} ${ERR_REPORT:+"$ERR_REPORT"}
+    [[ -n $LOG_FILE ]] && echo "    Protokoll: $LOG_FILE"
+    echo
+    if [[ $(result_kind) == fehlgeschlagen ]]; then
+        banner "$C_BG_FAIL" "UPDATE FEHLGESCHLAGEN"
+        ((HOOKS_FAILED)) && printf '%s%s%s\n' "$C_RED" "  Den Rechner NOCH NICHT neu starten! Erst das Problem beheben." "$C_OFF"
+    elif ((FAILED)); then
+        banner "$C_BG_WARN" "UPDATE MIT FEHLERN"
+        printf '%s\n' "  Das System ist aktuell, aber etwas anderes hat nicht geklappt."
+    else
+        banner "$C_BG_OK" "UPDATE ERFOLGREICH"
+        ((show)) && printf '%s\n' "  Du musst jetzt nichts tun. Es gibt Neuigkeiten - der Bericht oben erklärt sie, wenn du magst."
+        ((hints)) && printf '%s%s%s\n' "$C_YELLOW" "  Gelbe Hinweise mit [!] stehen in der Zusammenfassung." "$C_OFF"
+    fi
+    [[ -n $ABORTED ]] && printf '  %s\n' "$ABORTED"
     if [[ -t 0 ]]; then
-        [[ -n $err_text ]] && offer_copy "Fehlerbericht" "$err_text"
-        if [[ -n $report ]]; then
-            [[ -n $err_text ]] && { echo; info "Es gibt zwei Berichte. Bitte erst den Fehlerbericht im KI-Chat einfügen, dann hier weitermachen - der nächste Bericht ersetzt ihn in der Zwischenablage."; }
-            offer_copy "Wartungs-Bericht" "$report"
-        fi
+        [[ -n $report ]] && offer_copy "Update-Bericht" "$report"
         echo
         read -r -p "Drücke [Enter], um das Fenster zu schließen ..." _
     fi
@@ -1959,6 +2119,7 @@ main() {
     timed "5. AUR-Update" phase_aur
     timed "6. Flatpak und Snap" phase_flatpak
     timed "7. Nachkontrolle" phase_check
+    DONE=1
     exit "$FAILED"
 }
 
