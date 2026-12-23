@@ -125,7 +125,7 @@ Nur nach erfolgreichem System-Update und wenn `yay` installiert ist. Zuerst werd
 |---|---|---|---|---|
 | **6.1** | Beschädigte Flatpak-Installation | Flatpak-Installation reparieren | automatisch | eingebaut |
 | **6.2** | Ein Flatpak-Programm baut auf einer veralteten Grundlage auf, die keine Sicherheitsupdates mehr bekommt (end-of-life) | Hinweis mit den Namen der betroffenen Programme. Ändern kann das nur der Hersteller | Hinweis | eingebaut |
-| **6.3** | Ungenutzte Flatpak-Laufzeitumgebungen belegen Platz und bekommen teils keine Updates mehr | `flatpak uninstall --unused` ausführen. Entfernt nur Teile, die keine App mehr braucht | automatisch | geplant |
+| **6.3** | Ungenutzte Flatpak-Bausteine belegen Platz, z.B. nach dem Umstieg eines Programms auf eine neuere Grundlage | Nach erfolgreichem Flatpak-Update `flatpak uninstall --unused` ausführen. Programme und persönliche Daten bleiben erhalten. Braucht ein Programm einen Baustein später wieder, lädt Flatpak ihn neu. Geschützte (gepinnte) Bausteine rührt das Skript nie an. Nutzt sie nachweislich kein Programm mehr, erinnert der UPDATE-BERICHT einmal daran | automatisch | eingebaut |
 | **6.4** | Snap-Pakete werden nicht aktualisiert | Ist `snap` installiert, `sudo snap refresh` ausführen. Scheitert das und läuft der Dienst `snapd` nicht, wird er einmal gestartet. Er wird nicht dauerhaft eingeschaltet, kann aber bis zum nächsten Neustart weiterlaufen. Scheitert das, Update-Bericht mit Hinweis | automatisch | eingebaut |
 
 ### 7. Nachkontrolle
@@ -311,7 +311,7 @@ Am Ende steht ein farbiger Balken:
 | **orange**: `UPDATE MIT FEHLERN` | Das System ist aktuell, aber etwas anderes hat nicht geklappt, z.B. ein AUR-Paket oder Flatpak. Auch eine Festplatte mit drohendem Defekt zählt dazu. Darüber steht der Update-Bericht. |
 | **rot**: `UPDATE FEHLGESCHLAGEN` | Das System-Update ist gescheitert, wurde abgebrochen, oder ein Neustart wäre gefährlich. Darüber steht der Update-Bericht. Ist die Ursache klar (z.B. kein Internet, falsches Passwort, leerer Akku), steht dort nur die Lösung. |
 
-**Update-Bericht ohne Fehler:** Er erscheint bei einem erfolgreichen Update nur, wenn etwas Neues zu erledigen ist: eine neue `.pacnew`- oder `.pacsave`-Datei, oder nicht mehr gebrauchte Pakete belegen erstmals mehr als 2 GB. Danach steht nur noch „schon gemeldet“ in der Zusammenfassung. Das Skript merkt sich das in `~/.cache/manjaro-update/gemeldet`. Um den Bericht noch einmal zu sehen, diese Merkliste löschen und das Skript erneut starten:
+**Update-Bericht ohne Fehler:** Er erscheint bei einem erfolgreichen Update nur, wenn etwas Neues zu erledigen ist: eine neue `.pacnew`- oder `.pacsave`-Datei, ein vergessener geschützter Flatpak-Baustein (6.3), oder nicht mehr gebrauchte Pakete belegen erstmals mehr als 2 GB. Danach steht nur noch „schon gemeldet“ in der Zusammenfassung. Das Skript merkt sich das in `~/.cache/manjaro-update/gemeldet`. Um den Bericht noch einmal zu sehen, diese Merkliste löschen und das Skript erneut starten:
 
 ```
 rm ~/.cache/manjaro-update/gemeldet

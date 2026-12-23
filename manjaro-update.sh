@@ -1262,6 +1262,68 @@ fix_flatpak() {
     run_fix sudo flatpak repair
 }
 
+flatpak_refs() {
+    LC_ALL=C flatpak list -a --runtime --columns=ref,size 2>/dev/null | sort -u
+}
+
+# Bewusst ohne sudo: Als root sieht Flatpak die Programme des Benutzers nicht
+clean_flatpak() {
+    local before after gone size
+    before=$(flatpak_refs)
+    info "Entferne ungenutzte Flatpak-Bausteine ..."
+    if ! run_fix flatpak uninstall --unused --noninteractive; then
+        SUMMARY+=("[!]       Ungenutzte Flatpak-Bausteine konnten nicht entfernt werden (nicht schlimm, sie belegen nur Platz)")
+        return 0
+    fi
+    after=$(flatpak_refs)
+    [[ -n $after ]] || return 0
+    gone=$(comm -23 <(echo "$before") <(echo "$after"))
+    [[ -n $gone ]] || return 0
+    size=$(LC_ALL=C awk -F'\t' '{gsub(/[^0-9.A-Za-z]+/, " ", $2); split($2, a, " ")
+        s += a[1] * (a[2] == "GB" ? 1e9 : a[2] == "MB" ? 1e6 : a[2] == "kB" ? 1e3 : 1)} END {printf "%.0f", s}' <<<"$gone")
+    SUMMARY+=("[OK]      Ungenutzte Flatpak-Bausteine entfernt: $(wc -l <<<"$gone") (ca. $(human_size "$size"))")
+}
+
+# Geschützte (gepinnte) Bausteine, die nachweislich kein Programm nutzt
+pinned_unused() {
+    local refs used pat ref base n a b
+    refs=$(LC_ALL=C flatpak list -a --columns=ref 2>/dev/null)
+    used=$(LC_ALL=C flatpak list --app --columns=runtime 2>/dev/null)
+    while read -r pat; do
+        IFS=/ read -r n a b <<<"${pat#runtime/}"
+        while read -r ref; do
+            [[ -n $ref && $ref == ${n:-*}/${a:-*}/${b:-*} ]] || continue
+            grep -qxF -- "$ref" <<<"$used" && continue
+            base=$(LC_ALL=C flatpak info --show-metadata "$ref" </dev/null 2>/dev/null | sed -nE '/^\[ExtensionOf\]/,$s/^ref *= *(runtime|app)\///p' | head -n 1)
+            if [[ -n $base ]]; then
+                grep -qxF -- "$base" <<<"$refs" && continue
+            elif [[ ! ${ref%%/*} =~ \.(Platform|Sdk)$ ]]; then
+                continue
+            fi
+            echo "$ref"
+        done <<<"$refs"
+    done < <(LC_ALL=C flatpak pin 2>/dev/null | grep '^ ') | sort -u
+}
+
+check_pinned() {
+    local ref new=0
+    local -a pinned=()
+    mapfile -t pinned < <(pinned_unused)
+    ((${#pinned[@]})) || return 0
+    for ref in "${pinned[@]}"; do
+        is_new "flatpak-pin $ref" && new=1
+    done
+    fact "${#pinned[@]} geschützte Flatpak-Bausteine, die kein Programm mehr nutzt: ${pinned[*]}" \
+        "Sie wurden vermutlich einmal von Hand installiert, z.B. zum Testen, und dann vergessen. Sie belegen nur etwas Platz." \
+        "Nichts. Das Skript entfernt sie nie selbst. Auf Nachfrage kann man klären, ob sie weg können. Befehl dazu: flatpak uninstall ${pinned[*]}"
+    if ((new)); then
+        SUMMARY+=("[!]       Geschützte Flatpak-Bausteine, die kein Programm mehr nutzt: ${pinned[*]}")
+        SUMMARY+=("          Handlungsempfehlung: Vielleicht zum Testen installiert und vergessen. Entfernen, falls nicht mehr gebraucht: flatpak uninstall ${pinned[*]}")
+    else
+        SUMMARY+=("[!]       ${#pinned[@]} geschützte Flatpak-Bausteine nutzt kein Programm mehr (schon gemeldet)")
+    fi
+}
+
 cmd_snap() {
     run_logged sudo snap refresh
 }
@@ -1277,7 +1339,8 @@ fix_snap() {
 
 phase_flatpak() {
     if command -v flatpak >/dev/null; then
-        run_step "Flatpak-Programme" cmd_flatpak fix_flatpak
+        run_step "Flatpak-Programme" cmd_flatpak fix_flatpak && clean_flatpak
+        check_pinned
         local eol apps
         eol=$(LC_ALL=C flatpak list --runtime --columns=application,branch,options 2>/dev/null | awk -F'\t' '$3 ~ /(^|,)eol=/ {print $1 "|" $2}')
         if [[ -n $eol ]]; then
@@ -1999,6 +2062,14 @@ WENN ICH NACHFRAGE ODER WIR EINEN FEHLER BEHEBEN
 - Gib Befehle einzeln zum Kopieren an, ohne Kommentarzeichen (#). Sag mir, wie ich das Terminal öffne und was ich dir danach zurückschicken soll.
 - Verändert ein Befehl etwas, sag mir vorher, wie ich es rückgängig mache. Warne mich deutlich vor Risiken.
 - Empfiehl keine Teil-Updates wie "pacman -Sy paketname". Manjaro bekommt Pakete später als Arch Linux.
+
+NUR WENN ICH SELBST NACH DEM ENTFERNEN FRAGE
+Schlage mir nie von dir aus vor, etwas zu entfernen. Frage ich danach, gilt:
+- Frag mich zuerst, ob ich das Programm oder etwas, das es braucht, noch nutze. pacman kennt nur Programme, die es selbst installiert hat.
+- Zeig mir zuerst mit einem Befehl, der nichts verändert, was alles entfernt würde.
+- Entferne Pakete nur mit "sudo pacman -R", nie mit -Rs, -Rns, -Rc oder -Rdd.
+- Sag mir vor dem Entfernen, wie ich es zurückhole. Bist du nicht sicher, ob das geht, sag es offen.
+- Persönliche Ordner und Einstellungen gehören in den Papierkorb (gio trash), nie sofort löschen. Prüfe vorher mit mir, ob ein anderes Programm sie auch nutzt.
 
 === Feste Tatsachen (vom Skript geprüft) ===
 EOF
