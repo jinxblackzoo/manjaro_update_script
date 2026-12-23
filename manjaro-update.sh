@@ -244,6 +244,7 @@ PACLOG_START=""
 REBOOT_HINTED=0
 HOOKS_FAILED=0
 ABORTED=""
+CLOCK_FIXED=${MANJARO_UPDATE_CLOCK:-0}
 DONE=0
 MAINT_NEW=0
 declare -a MAINT_NOW=()
@@ -526,7 +527,12 @@ self_update() {
     stop_keepalive
     trap - EXIT INT TERM
     rm -f "$LAST_OUT" "$ERR_REPORT" "$LOG_FILE"
-    MANJARO_UPDATE_FROM="$SCRIPT_VERSION" exec "$INSTALL_PATH" "$@"
+    MANJARO_UPDATE_CLOCK="$CLOCK_FIXED" MANJARO_UPDATE_FROM="$SCRIPT_VERSION" exec "$INSTALL_PATH" "$@"
+}
+
+clock_hint() {
+    SUMMARY+=("[!]       Die Uhr ging falsch und wurde über das Internet gestellt")
+    SUMMARY+=("          Handlungsempfehlung: Geht die Uhr nach dem Einschalten öfter falsch, ist wahrscheinlich die Batterie auf der Hauptplatine (CMOS-Batterie) leer. Ein Computer-Fachgeschäft kann sie tauschen.")
 }
 
 phase_start() {
@@ -544,6 +550,8 @@ phase_start() {
         SUMMARY+=("[OK]      Update-Skript aktualisiert: $MANJARO_UPDATE_FROM -> $SCRIPT_VERSION")
         unset MANJARO_UPDATE_FROM
     fi
+    [[ $CLOCK_FIXED == 1 ]] && clock_hint
+    unset MANJARO_UPDATE_CLOCK
 
     ((EUID == 0)) && die "Bitte das Skript NICHT mit sudo oder als root starten, sondern einfach: manjaro-update"
     command -v pacman >/dev/null || die "pacman wurde nicht gefunden - ist das wirklich ein Manjaro-System?"
@@ -554,8 +562,8 @@ phase_start() {
         warn "Die Uhr deines Rechners geht falsch (sie steht auf $(date '+%d.%m.%Y %H:%M')). Dadurch scheitern sichere Internetverbindungen."
         fix_clock && check_internet || die "Die Uhr deines Rechners geht falsch und konnte nicht automatisch gestellt werden. Bitte Datum und Uhrzeit in den Systemeinstellungen prüfen und das Skript erneut starten. Geht die Uhr nach dem Einschalten öfter falsch, ist wahrscheinlich die Batterie auf der Hauptplatine (CMOS-Batterie) leer."
         ok "Die Uhr wurde über das Internet gestellt."
-        SUMMARY+=("[!]       Die Uhr ging falsch und wurde über das Internet gestellt")
-        SUMMARY+=("          Handlungsempfehlung: Geht die Uhr nach dem Einschalten öfter falsch, ist wahrscheinlich die Batterie auf der Hauptplatine (CMOS-Batterie) leer. Ein Computer-Fachgeschäft kann sie tauschen.")
+        CLOCK_FIXED=1
+        clock_hint
     fi
 
     info "Für die Updates werden Administrator-Rechte benötigt."
@@ -571,16 +579,25 @@ phase_start() {
 
 # ===== 2. Vorab-Prüfungen (Fälle 2.1-2.6) =====
 
+on_battery() {
+    local bat
+    for bat in "$POWER_SUPPLY_DIR"/BAT*; do
+        [[ -f $bat/status && $(<"$bat/status") == Discharging ]] && return 0
+    done
+    return 1
+}
+
 check_battery() {
-    local bat status cap
+    local bat cap
     local -a low=()
     for bat in "$POWER_SUPPLY_DIR"/BAT*; do
-        [[ -f $bat/capacity && -f $bat/status ]] || continue
-        status=$(<"$bat/status")
+        [[ -f $bat/capacity ]] || continue
         cap=$(<"$bat/capacity")
-        [[ $status == Discharging && $cap =~ ^[0-9]+$ ]] && ((cap < MIN_BATTERY)) && low+=("${bat##*/} ($cap %)")
+        [[ $cap =~ ^[0-9]+$ ]] || continue
+        ((cap < MIN_BATTERY)) || return 0
+        low+=("${bat##*/} ($cap %)")
     done
-    ((${#low[@]})) || return 0
+    ((${#low[@]})) && on_battery || return 0
 
     warn "Der Akku ist nur noch zu ${low[*]} geladen und das Netzteil ist nicht angeschlossen."
     warn "Ein Update bei fast leerem Akku kann das System beschädigen, wenn der Rechner mittendrin ausgeht."
@@ -590,11 +607,7 @@ check_battery() {
     while ((waited < BATTERY_WAIT)); do
         sleep 10
         waited=$((waited + 10))
-        for bat in "$POWER_SUPPLY_DIR"/BAT*; do
-            [[ -f $bat/status ]] || continue
-            status=$(<"$bat/status")
-            [[ $status == Discharging ]] || { ok "Netzteil angeschlossen - das Update wird fortgesetzt."; return 0; }
-        done
+        on_battery || { ok "Netzteil angeschlossen - das Update wird fortgesetzt."; return 0; }
     done
     die "Update abgebrochen: Akku fast leer und kein Netzteil angeschlossen. Bitte Netzteil anschließen und das Skript erneut starten."
 }
@@ -710,14 +723,22 @@ cmd_repo() {
     run_logged "${PAC[@]}" -Syu --noconfirm
 }
 
+# Ein arbeitendes Paketprogramm hält die Sperrdatei geöffnet, eine verwaiste gehört niemandem
+lock_holder() {
+    sudo find /proc -maxdepth 3 -path '/proc/[0-9]*/fd/*' -lname "$LOCK" 2>/dev/null | cut -d / -f 3 | sort -u
+}
+
 fix_lock() {
     [[ -e $LOCK ]] || return 0
-    if pgrep -x "$PKG_MANAGERS" >/dev/null; then
+    local holder
+    holder=$(lock_holder | paste -sd ',')
+    if [[ -n $holder ]] || pgrep -x "$PKG_MANAGERS" >/dev/null; then
         err "Ein anderes Paketprogramm läuft noch (z.B. Pamac / 'Software hinzufügen/entfernen')."
         err "Bitte dieses Programm schließen und das Skript erneut starten."
         {
             echo "Paketdatenbank gesperrt, folgendes Paketprogramm läuft noch:"
             pgrep -ax "$PKG_MANAGERS"
+            [[ -n $holder ]] && ps -o pid=,comm= -p "$holder"
         } >"$LAST_OUT"
         return 1
     fi
@@ -739,8 +760,7 @@ wait_for_lock() {
 fix_keyring() {
     info "Aktualisiere die Signatur-Schlüssel (Keyrings) ..."
     if run_fix "${PAC[@]}" -Sy --noconfirm --needed archlinux-keyring manjaro-keyring; then
-        run_fix sudo pacman-key --populate archlinux manjaro
-        return
+        run_fix sudo pacman-key --populate archlinux manjaro && return 0
     fi
     warn "Initialisiere den Schlüsselbund neu ..."
     run_fix sudo pacman-key --init &&
@@ -884,7 +904,7 @@ resolve_blocker() {
 fix_deps() {
     local pkg rc=1
     for pkg in "${IGNORED_PKGS[@]}"; do
-        grep -qwF -- "$pkg" "$LAST_OUT" && once "ign:$pkg" &&
+        grep -qE -- "(^|[^A-Za-z0-9@._+-])$(re_escape "$pkg")([^A-Za-z0-9@._+-]|$)" "$LAST_OUT" && once "ign:$pkg" &&
             DEP_HINTS+=("$pkg ist in $PACMAN_CONF vom Update ausgeschlossen (IgnorePkg) und kommt in der Fehlermeldung vor. Die Sperrung blockiert vermutlich das Update. Bitte prüfen, ob sie noch gebraucht wird, und sie sonst entfernen.")
     done
     for pkg in $(grep -oE "(breaks dependency|unable to satisfy dependency) '[^']+' required by [^ ]+" "$LAST_OUT" | awk '{print $NF}' | sort -u); do
@@ -899,7 +919,7 @@ fix_autosnap() {
     warn "Der automatische Timeshift-Schnappschuss vor dem Update ist fehlgeschlagen - versuche das Update ohne Schnappschuss ..."
     SNAP_SKIP=1
     PAC=(sudo env LC_ALL=C SKIP_AUTOSNAP=1 stdbuf -oL pacman)
-    SUMMARY+=("[FEHLER]  Timeshift-Schnappschuss vor dem Update fehlgeschlagen - das Update lief ohne Schnappschuss")
+    SUMMARY+=("[FEHLER]  Timeshift-Schnappschuss vor dem Update fehlgeschlagen - das Update wurde ohne Schnappschuss versucht")
     SUMMARY+=("          Handlungsempfehlung: Timeshift prüfen (Programm öffnen). Bis dahin gibt es vor Updates keinen Weg zurück.")
     FAILED=1
     {
@@ -1384,9 +1404,9 @@ orphan_info() {
         /^Name/ {n = $2}
         /^Description/ {d = $2}
         /^Installed Size/ {split($2, a, " "); f = (a[2] == "KiB") ? 1024 : (a[2] == "MiB") ? 1048576 : (a[2] == "GiB") ? 1073741824 : 1; s = int(a[1] * f)}
-        /^$/ && n != "" {print n "|" d "|" s; n = ""}
-        END {if (n != "") print n "|" d "|" s}' |
-        while IFS='|' read -r p desc size; do
+        /^$/ && n != "" {print n "|" s "|" d; n = ""}
+        END {if (n != "") print n "|" s "|" d}' |
+        while IFS='|' read -r p size desc; do
             group="Bibliothek oder Daten (keine eigenen Befehle)"
             [[ -n ${cmds[$p]:-} ]] && group="bringt Befehle mit (wird evtl. direkt benutzt)"
             printf '%s|%s|%s|%s\n' "$p" "$group" "$size" "$desc"
@@ -1400,9 +1420,11 @@ orphan_report() {
         echo
         echo "=== Teil: Nicht mehr gebrauchte Pakete ==="
         cat <<EOF
-Die folgenden Pakete wurden nur als Abhängigkeit installiert und werden laut pacman von keinem installierten Paket mehr gebraucht, auch nicht optional. Zusammen belegen sie $(human_size "$1"). Ich möchte diesen Ballast loswerden, aber nichts löschen, was ich noch brauche. Manche Pakete nutze ich vielleicht direkt oder über Programme, die pacman nicht kennt (z.B. Entwicklungsumgebungen oder eigene Skripte). Bauwerkzeuge installiert yay beim nächsten Bau eines AUR-Pakets von selbst wieder.
+Dieser Teil ist nur zum Nachschlagen, falls ich danach frage. Nenne in deiner ersten Antwort keine einzelnen Pakete und keine Befehle daraus.
 
-Beachte bei diesem Teil:
+Die folgenden Pakete wurden nur als Abhängigkeit installiert und werden laut pacman von keinem installierten Paket mehr gebraucht, auch nicht optional. Zusammen belegen sie $(human_size "$1"). Manche Pakete nutze ich vielleicht direkt oder über Programme, die pacman nicht kennt (z.B. Entwicklungsumgebungen oder eigene Skripte). Bauwerkzeuge installiert yay beim nächsten Bau eines AUR-Pakets von selbst wieder.
+
+Wenn ich danach frage:
 - Teile die Pakete in "kann weg" und "besser behalten" ein, jeweils mit einer kurzen Begründung.
 - Frag mich zuerst, ob ich Pakete der Gruppe "bringt Befehle mit" selbst nutze.
 - Gib mir danach einen einzigen Befehl zum Entfernen: sudo pacman -R paket1 paket2 ... (ohne -s, damit nichts unbemerkt mitentfernt wird).
@@ -1433,9 +1455,9 @@ check_packages() {
             "Kein installiertes Paket braucht das noch. Es stört nicht und macht den Rechner nicht langsamer." \
             "Nichts. Aufräumen ist freiwillig und bringt nur etwas Speicherplatz."
         if ((total >= ORPHAN_MIN_BYTES)) && ! is_new "orphans"; then
-            SUMMARY+=("[!]       ${#orphans[@]} Pakete werden von keinem Programm mehr gebraucht (zusammen $(human_size "$total"), schon gemeldet)")
+            SUMMARY+=("[!]       $(plural ${#orphans[@]} "Ein Paket wird" "${#orphans[@]} Pakete werden") von keinem Programm mehr gebraucht (zusammen $(human_size "$total"), schon gemeldet)")
         else
-            SUMMARY+=("[!]       ${#orphans[@]} Pakete werden von keinem Programm mehr gebraucht (zusammen $(human_size "$total")):")
+            SUMMARY+=("[!]       $(plural ${#orphans[@]} "Ein Paket wird" "${#orphans[@]} Pakete werden") von keinem Programm mehr gebraucht (zusammen $(human_size "$total")):")
             while IFS= read -r line; do
                 SUMMARY+=("          $line")
             done < <(fmt -w 70 <<<"${orphans[*]}")
@@ -1716,6 +1738,11 @@ check_kernel_eol() {
     return 0
 }
 
+# Ohne Kommentare, Leerzeilen und private Schlüsselblöcke
+conf_lines() {
+    sudo cat -- "$1" | sed -E -e '/BEGIN .*PRIVATE KEY/,/END .*PRIVATE KEY/{/BEGIN .*PRIVATE KEY/!d;s/.*/<privater Schlüssel entfernt>/}' -e '/^[[:space:]]*(#|$)/d'
+}
+
 pacnew_diff() {
     local f=$1 active=${1%.pacnew} d pkg
     case $active in
@@ -1727,12 +1754,14 @@ pacnew_diff() {
         echo "Gesicherte Einstellung eines entfernten Pakets. Inhalt nicht angezeigt."
     elif ! sudo test -f "$active"; then
         echo "Die aktive Datei $active existiert nicht."
+    elif [[ ! -r $active || ! -r $f ]]; then
+        echo "Geschützte Datei, die nur der Administrator lesen darf. Inhalt aus Datenschutzgründen nicht angezeigt."
     else
         pkg=$(pacman -Qqo -- "$active" 2>/dev/null | head -n 1)
         [[ -n $pkg ]] && echo "Gehört zu: $pkg ($(pkg_field -Qi "$pkg" Description))"
         echo "Neue Fassung vom: $(sudo stat -c %y -- "$f" 2>/dev/null | cut -c1-10)"
-        d=$(LC_ALL=C diff -U3 <(sudo cat -- "$active" | sed -E '/^[[:space:]]*(#|$)/d') <(sudo cat -- "$f" | sed -E '/^[[:space:]]*(#|$)/d') | tail -n +3 |
-            sed -E 's/((pass(word|wd|phrase)?|secret|token|psk|api_?key)[a-z_-]*["'\'']?[[:space:]]*[:=][[:space:]]*).+/\1<entfernt>/I')
+        d=$(LC_ALL=C diff -U3 <(conf_lines "$active") <(conf_lines "$f") | tail -n +3 |
+            sed -E 's/((pass(word|wort|wd|phrase)?|secret|token|psk|api_?key|private_?key|privkey|pre_?shared_?key)[a-z_-]*["'\'']?[[:space:]]*[:=][[:space:]]*).+/\1<entfernt>/I')
         if [[ -z $d ]]; then
             echo "Nur Kommentare oder Leerzeilen unterscheiden sich. Die neue Fassung bringt keine geänderte Einstellung."
             return
@@ -1763,13 +1792,13 @@ check_pacnew() {
         is_new "pacnew $(sudo stat -c %Y -- "$f" 2>/dev/null) $f" && new=1
     done
     if ((new)); then
-        SUMMARY+=("[!]       ${#others[@]} Einstellungsdateien haben eine neue Fassung (.pacnew/.pacsave):")
+        SUMMARY+=("[!]       $(plural ${#others[@]} "Eine Einstellungsdatei hat" "${#others[@]} Einstellungsdateien haben") eine neue Fassung (.pacnew/.pacsave):")
         for f in "${others[@]}"; do
             SUMMARY+=("          $f")
         done
         SUMMARY+=("          Handlungsempfehlung: Den UPDATE-BERICHT unten in einen KI-Chat kopieren. Vorher unbedingt die Datenschutz-Warnung beachten.")
     else
-        SUMMARY+=("[!]       ${#others[@]} Einstellungsdateien haben eine neue Fassung (.pacnew/.pacsave, schon gemeldet)")
+        SUMMARY+=("[!]       $(plural ${#others[@]} "Eine Einstellungsdatei hat" "${#others[@]} Einstellungsdateien haben") eine neue Fassung (.pacnew/.pacsave, schon gemeldet)")
     fi
 
     PACNEW_REPORT=$(mktemp "$LOG_DIR/.pacnew.XXXXXX")
@@ -1876,6 +1905,7 @@ check_reboot() {
                 glibc) reason="glibc" ;;
                 linux-firmware*) reason="Firmware" ;;
                 intel-ucode|amd-ucode) reason="Prozessor-Microcode" ;;
+                mhwd-nvidia*|nvidia-driver-assistant) continue ;;
                 *nvidia*) reason="NVIDIA-Grafiktreiber" ;;
                 *) continue ;;
             esac
@@ -1947,7 +1977,7 @@ disk_usage() {
 }
 
 check_disk() {
-    local avail size free usage note="" urgent=0
+    local avail size free usage note="" urgent=0 tip="den Papierkorb leeren und den Ordner Downloads durchsehen"
     read -r avail size < <(df --output=avail,size -k / 2>/dev/null | tail -n 1)
     [[ $avail =~ ^[0-9]+$ && $size =~ ^[1-9][0-9]*$ ]] || return 0
     ((avail < MIN_FREE_KB || (avail < DISK_URGENT_KB && avail * 100 < size * DISK_URGENT_PCT))) && urgent=1
@@ -1958,27 +1988,28 @@ check_disk() {
     : "${usage:=nicht messbar}"
     [[ $(findmnt -no FSTYPE / 2>/dev/null) == btrfs ]] &&
         note=" Gibt es Schnappschüsse, wird gelöschter Platz eventuell erst frei, wenn alte Schnappschüsse ersetzt sind."
+    same_disk "$HOME" || tip="mit dem Update-Bericht Hilfe holen. Papierkorb und Downloads liegen auf einer anderen Partition, dort zu löschen schafft hier keinen Platz"
     if ((urgent)); then
         err "Die Festplatte ist fast voll: nur noch $free frei."
         SUMMARY+=("[FEHLER]  Die Festplatte ist fast voll: nur noch $free frei")
-        SUMMARY+=("          Handlungsempfehlung: Zuerst den Papierkorb leeren, dann den Ordner Downloads durchsehen. Sonst können Updates und Programme scheitern.")
+        SUMMARY+=("          Handlungsempfehlung: Bald $tip. Sonst können Updates und Programme scheitern.")
         SUMMARY+=("          Das belegt viel Platz: $usage")
         FAILED=1
         {
             echo
             echo "--- Festplatte fast voll ---"
-            echo "Hinweis: Auf der Systempartition sind nur noch $free von $(human_size $((size * 1024))) frei. Läuft sie ganz voll, können Updates und Programme scheitern.$note"
+            echo "Hinweis: Auf der Systempartition sind nur noch $free von $(human_size $((size * 1024))) frei. Läuft sie ganz voll, können Updates und Programme scheitern.$note Empfehlung: $tip."
             echo "Gemessene Größen (die Bereiche überschneiden sich teilweise): $usage"
         } >>"$ERR_REPORT"
         return 0
     fi
     is_new "disk-low"
     SUMMARY+=("[!]       Der Speicherplatz wird knapp: noch $free frei")
-    SUMMARY+=("          Handlungsempfehlung: Bei Gelegenheit den Papierkorb leeren und den Ordner Downloads durchsehen.")
+    SUMMARY+=("          Handlungsempfehlung: Bei Gelegenheit $tip.")
     SUMMARY+=("          Das belegt viel Platz: $usage")
     fact "Der Speicherplatz wird langsam knapp: noch $free frei" \
         "Der Rechner funktioniert normal. Wird die Festplatte ganz voll, können Updates und Programme scheitern." \
-        "Bei Gelegenheit den Papierkorb leeren und den Ordner Downloads durchsehen. Gemessene Größen (teilweise überschneidend): $usage.$note"
+        "Bei Gelegenheit $tip. Gemessene Größen (teilweise überschneidend): $usage.$note"
 }
 
 phase_check() {
@@ -2008,18 +2039,27 @@ system_info() {
     echo "Datum:    $(date '+%Y-%m-%d %H:%M')"
 }
 
+# Entschärft Sonderzeichen für die Suche mit sed und grep
+re_escape() { sed 's/[][\\.*^$|(){}?+]/\\&/g' <<<"$1"; }
+
+# Namen, die auch Pakete, Ordner oder Befehle sind, würden den Bericht zerstören
+generic_name() {
+    [[ ${1,,} =~ ^(manjaro|linux|arch|archlinux|localhost|root|user|admin|bin|boot|dev|etc|home|lib|mnt|opt|proc|run|srv|sys|tmp|usr|var|pacman|yay|flatpak|snap|system|update|desktop|kernel|stable)$ ]] ||
+        pacman -Qq -- "${1,,}" >/dev/null 2>&1
+}
+
 anonymize() {
-    local host user generic='^(manjaro|linux|arch|archlinux|localhost|root|user|admin)$'
+    local host user
     host=$(cat /etc/hostname 2>/dev/null)
     user=$(id -un 2>/dev/null)
     local -a expr=(
         -e 's/\x1b\[[0-9;]*[A-Za-z]//g'
-        -e "s|$HOME|~|g"
+        -e "s|$(re_escape "$HOME")|~|g"
         -e 's/[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}/<entfernt>/g'
         -e 's/(UUID="?|by-(part)?uuid\/)[0-9a-fA-F]+(-[0-9a-fA-F]+)*/\1<entfernt>/g'
     )
-    [[ -n $host && ! ${host,,} =~ $generic ]] && expr+=(-e "s|\\b$host\\b|<rechnername>|gI")
-    [[ -n $user && ! ${user,,} =~ $generic ]] && expr+=(-e "s|\\b$user\\b|<benutzername>|gI")
+    [[ -n $host ]] && ! generic_name "$host" && expr+=(-e "s|\\b$(re_escape "$host")\\b|<rechnername>|gI")
+    [[ -n $user ]] && ! generic_name "$user" && expr+=(-e "s|\\b$(re_escape "$user")\\b|<benutzername>|gI")
     sed -E "${expr[@]}"
 }
 
@@ -2095,7 +2135,7 @@ report_facts() {
     if ((${#FACTS[@]})); then printf '%s\n' "${FACTS[@]}"; else echo "- nichts"; fi
 }
 
-ai_report() {
+ai_prompt() {
     cat <<'EOF'
 Hallo! Mein Manjaro-Rechner wurde gerade mit einem Update-Skript aktualisiert. Ich habe keine Linux-Kenntnisse. Bitte übersetze mir das Ergebnis in einfache, ehrliche und ruhige Worte.
 
@@ -2131,7 +2171,7 @@ WENN ICH NACHFRAGE ODER WIR EINEN FEHLER BEHEBEN
 
 NUR WENN ICH SELBST NACH DEM ENTFERNEN FRAGE
 Schlage mir nie von dir aus vor, etwas zu entfernen.
-Einzige Ausnahme: Der Bericht sagt, dass der Speicherplatz knapp oder die Festplatte fast voll ist. Dann darfst du vorschlagen, den Papierkorb zu leeren und eigene Downloads durchzusehen. Sag dazu, dass geleerte Dateien endgültig weg sind. Persönliche Dateien wähle nur ich selbst aus.
+Einzige Ausnahme: Der Bericht sagt, dass der Speicherplatz knapp oder die Festplatte fast voll ist. Dann darfst du vorschlagen, den Papierkorb zu leeren und eigene Downloads durchzusehen, außer der Bericht sagt, dass sie auf einer anderen Partition liegen. Sag dazu, dass geleerte Dateien endgültig weg sind. Persönliche Dateien wähle nur ich selbst aus.
 Frage ich nach dem Entfernen, gilt:
 - Frag mich zuerst, ob ich das Programm oder etwas, das es braucht, noch nutze. pacman kennt nur Programme, die es selbst installiert hat.
 - Zeig mir zuerst mit einem Befehl, der nichts verändert, was alles entfernt würde.
@@ -2141,6 +2181,9 @@ Frage ich nach dem Entfernen, gilt:
 
 === Feste Tatsachen (vom Skript geprüft) ===
 EOF
+}
+
+ai_report() {
     report_facts
     echo
     echo "=== Technische Einzelheiten (nur für dich, nicht vorlesen) ==="
@@ -2215,7 +2258,7 @@ finish() {
         show=1
     fi
     if ((show)); then
-        base=$(ai_report | anonymize)
+        base=$(ai_prompt; ai_report | anonymize)
         ((FAILED)) && [[ -n $LOG_FILE ]] && printf '%s\n' "$base" >>"$LOG_FILE"
         report=$base
         [[ -s $PACNEW_REPORT ]] && report+=$'\n'$(anonymize <"$PACNEW_REPORT")
@@ -2227,6 +2270,7 @@ finish() {
     fi
     ((DONE)) && printf '%s\n' "${MAINT_NOW[@]}" >"$LOG_DIR/gemeldet"
     rm -f -- ${PACNEW_REPORT:+"$PACNEW_REPORT"} ${ORPHAN_REPORT:+"$ORPHAN_REPORT"} ${LAST_OUT:+"$LAST_OUT"} ${ERR_REPORT:+"$ERR_REPORT"}
+    trap 'echo; exit "$FAILED"' INT TERM
     [[ -n $LOG_FILE ]] && echo "    Protokoll: $LOG_FILE"
     echo
     if [[ $(result_kind) == fehlgeschlagen ]]; then
